@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { addJourney, advanceStage, db } from "@/lib/store";
+import { addJourney, db } from "@/lib/store";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -23,7 +23,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     await db.savePayment(pay);
     const customer = await db.getCustomer(pay.customerId);
     if (customer) {
-      customer.stage = advanceStage(customer.stage, "converted");
+      // Paying a fee or deposit is not conversion: the card being activated is.
       customer.accountSummary = `${customer.accountSummary ?? ""} Paid Rs ${pay.amount.toLocaleString("en-IN")} (${pay.purpose}).`.trim();
       await db.saveCustomer(customer);
     }

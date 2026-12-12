@@ -1,5 +1,7 @@
 // The acquisition funnel, worked out from what actually happened (calls, links sent and opened,
-// applications, identity checks, payments) rather than from a stage someone typed in.
+// applications, identity checks, credit decisions, card issue and activation) rather than from a stage
+// someone typed in. As in Indian banks, "converted" means the card was activated. Joining fees are
+// normally billed on the first statement, so an upfront payment is tracked alongside, not as a stage.
 
 import { STAGE_RANK, type Application, type Customer, type Payment } from "./store.ts";
 
@@ -11,13 +13,17 @@ export const FUNNEL = [
   { key: "app_opened", label: "Application opened", what: "Opened the link or filled it in with Riya" },
   { key: "app_submitted", label: "Application submitted", what: "Submitted on the call or the form" },
   { key: "kyc_verified", label: "Identity verified", what: "Completed DigiLocker" },
-  { key: "pay_sent", label: "Payment link sent", what: "Joining fee or deposit link sent" },
-  { key: "pay_opened", label: "Payment link opened", what: "Opened the payment page" },
-  { key: "paid", label: "Paid (converted)", what: "Joining fee or deposit paid" },
+  { key: "approved", label: "Approved", what: "Credit decision: approved (by the engine or a credit officer)" },
+  { key: "issued", label: "Card issued", what: "Card created and dispatched" },
+  { key: "activated", label: "Card activated (converted)", what: "Customer activated the card" },
 ] as const;
 export type FunnelKey = (typeof FUNNEL)[number]["key"];
 
 export const SIDE = [
+  { key: "referred", label: "With a credit officer" },
+  { key: "counter_offer", label: "Offered another card" },
+  { key: "declined", label: "Declined" },
+  { key: "fee_paid", label: "Paid a fee or deposit upfront" },
   { key: "callback", label: "Callback booked" },
   { key: "not_interested", label: "Not interested" },
   { key: "opted_out", label: "Opted out of reminders" },
@@ -36,9 +42,9 @@ export function stepsDone(c: Customer, apps: Application[], pays: Payment[]): Se
   if (mine.some((a) => a.status === "draft" || a.status === "submitted" || has(a, "link_opened", "page_viewed", "form_started"))) done.add(4);
   if (mine.some((a) => a.status === "submitted")) done.add(5);
   if (mine.some((a) => a.kycVerified)) done.add(6);
-  if (myPays.length) done.add(7);
-  if (myPays.some((p) => p.status === "paid" || has(p, "link_opened", "page_viewed", "method_selected"))) done.add(8);
-  if (myPays.some((p) => p.status === "paid")) done.add(9);
+  if (mine.some((a) => a.decision?.outcome === "approved")) done.add(7);
+  if (mine.some((a) => a.issue)) done.add(8);
+  if (mine.some((a) => a.issue?.status === "active")) done.add(9);
   for (const i of [...done]) if (i >= 1) done.add(1); // anyone who did anything also engaged
   return done;
 }
@@ -48,8 +54,14 @@ export function funnelIndex(c: Customer, apps: Application[], pays: Payment[]): 
   return Math.max(...stepsDone(c, apps, pays));
 }
 
-export function sideStatus(c: Customer): string[] {
+export function sideStatus(c: Customer, apps: Application[] = [], pays: Payment[] = []): string[] {
   const s: string[] = [];
+  const mine = apps.filter((a) => a.customerId === c.id);
+  const latest = mine.filter((a) => a.decision).sort((a, b) => Date.parse(b.decision!.decidedAt) - Date.parse(a.decision!.decidedAt))[0];
+  if (latest?.decision?.outcome === "referred") s.push("referred");
+  if (latest?.decision?.outcome === "counter_offer") s.push("counter_offer");
+  if (latest?.decision?.outcome === "declined") s.push("declined");
+  if (pays.some((p) => p.customerId === c.id && p.status === "paid")) s.push("fee_paid");
   if (c.stage === "callback" || c.profile.callback) s.push("callback");
   if (c.stage === "not_interested") s.push("not_interested");
   if (c.profile.reminders_opt_out) s.push("opted_out");

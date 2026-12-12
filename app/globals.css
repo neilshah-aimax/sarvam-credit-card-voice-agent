@@ -271,3 +271,12 @@ table.crm a { color: var(--accent); text-decoration: none; }
 .fhere { font-size: 12px; color: var(--accent); white-space: nowrap; }
 .filterbar { background: #eef2ff; border-radius: 10px; padding: 8px 12px; margin: 0; }
 .filterbar a { margin-left: 10px; }
+.decision { border-left: 4px solid var(--accent); margin-top: 12px; }
+.decision.ok { border-left-color: var(--good); }
+.decision.no { border-left-color: #9ca3af; }
+.decide { display: flex; flex-direction: column; gap: 6px; }
+.decide input { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; }
+details.dec { border-bottom: 1px solid var(--line); padding: 10px 2px; }
+details.dec summary { cursor: pointer; }
+details.dec h4 { margin: 12px 0 6px; font-size: 13px; }
+.la-decision { background: #f0fdf4; border-radius: 10px; padding: 8px 10px; margin: 8px 0; }

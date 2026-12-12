@@ -152,6 +152,15 @@ middleware.ts                Optional staff passcode
 - **Reminders** (`lib/nudges.ts`, Follow-ups page): for unopened links, half-filled applications, pending identity checks and unpaid fees. At 2 h, 24 h and 72 h after the last progress; 9 AM to 8 PM only; one per customer per 12 h; three per item; within 7 days; in the customer's language; opt-out link in every message; service content only (no offers). After the last one, an assisted callback is booked if the customer agreed to be contacted. `NUDGE_TIME_SCALE=60` makes hours into minutes for demos.
 - **Language:** the customer's preferred language is the one chosen at the start of the call; it changes only if they explicitly ask (logged with time). All messages, reminders and callbacks use it.
 
+## Credit decision, issuance and activation (simulated)
+
+`lib/underwriting.ts` and the **Credit decisions** staff page stand in for the bank's loan origination decision and card management system:
+1. After submission and the identity check (with consent for a credit bureau check), a simulated bureau report is generated (score, enquiries, delinquencies, existing EMIs).
+2. Policy rules: minimum income, minimum score, recent enquiries, past delinquencies, obligations to income (FOIR), duplicate or identity flags.
+3. Outcome: **approved** with a credit limit, **referred** to a credit officer (borderline cases; the officer approves or declines in the queue), **declined** with plain-language reasons, or **offered another card** the customer qualifies for, which is issued only if they accept.
+4. On approval the card is issued and dispatched; the customer activates it with an OTP (simulated). Cards not activated within 30 days are closed (RBI rule), with activation reminders before that.
+5. The funnel now ends at **Card activated (converted)**. An upfront fee payment is tracked alongside, since joining fees are normally billed on the first statement.
+
 ## Voice quality details
 
 - **Numbers and abbreviations** (`lib/speech.ts`): amounts become Indian-system words ("₹1,50,000" → "one lakh fifty thousand rupees"; in Hindi, Marathi and Gujarati "1 लाख 50 हज़ार"), so no number is read digit by digit. Phone numbers, PIN codes and reference numbers are read digit by digit in groups. Only a fixed list of abbreviations (GST, EMI, UPI, OTP, KYC…) is spelled out; PAN, PIN, CIBIL and ordinary words are left alone.

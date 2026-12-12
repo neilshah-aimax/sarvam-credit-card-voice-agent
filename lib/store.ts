@@ -171,9 +171,40 @@ export type Application = {
   kycVerified?: boolean;
   consents?: Record<string, string>;
   journey?: JourneyEvent[];
+  decision?: Decision;
+  issue?: CardIssue;
   createdAt: string;
   updatedAt?: string;
   submittedAt?: string;
+};
+
+/** Result of the (simulated) credit decision. */
+export type Decision = {
+  outcome: "approved" | "referred" | "declined" | "counter_offer";
+  /** Customer-facing reasons (plain language) */
+  reasons: string[];
+  /** Every rule the engine checked, for staff */
+  checks: { rule: string; result: "pass" | "fail" | "refer"; detail: string }[];
+  bureau: { score: number | null; enquiries6m: number; activeCards: number; worstDelinquency: string; obligationsMonthly: number; simulated: true };
+  limit?: number;
+  /** For a counter-offer: the card the customer is eligible for instead */
+  offerCard?: string;
+  decidedAt: string;
+  by: "engine" | "staff";
+  staffNote?: string;
+};
+
+/** The card once approved (simulated card management system). */
+export type CardIssue = {
+  last4: string;
+  limit: number;
+  issuedAt: string;
+  status: "issued" | "dispatched" | "delivered" | "active" | "closed";
+  dispatchedAt?: string;
+  deliveredAt?: string;
+  activatedAt?: string;
+  closedAt?: string;
+  closedReason?: string;
 };
 
 export type Payment = {

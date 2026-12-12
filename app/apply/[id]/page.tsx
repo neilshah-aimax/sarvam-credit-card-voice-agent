@@ -1,8 +1,12 @@
 "use client";
 
 import { Fragment, useEffect, useRef, useState } from "react";
-import type { Card } from "@/lib/knowledge";
-import type { Application } from "@/lib/store";
+import { CARDS, type Card } from "@/lib/knowledge";
+import type { Application, Decision } from "@/lib/store";
+
+type CustomerDecision = Pick<Decision, "outcome" | "reasons" | "limit" | "offerCard" | "decidedAt">;
+type AppView = Omit<Application, "decision"> & { decision?: CustomerDecision };
+const inr = (n?: number) => `₹${(n ?? 0).toLocaleString("en-IN")}`;
 import { CONTACT } from "@/lib/greetings";
 
 const FIELDS: { key: string; label: string; placeholder?: string }[] = [
@@ -17,7 +21,9 @@ const FIELDS: { key: string; label: string; placeholder?: string }[] = [
 ];
 
 export default function Apply({ params }: { params: { id: string } }) {
-  const [app, setApp] = useState<Application | null>(null);
+  const [app, setApp] = useState<AppView | null>(null);
+  const [bureauOk, setBureauOk] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [card, setCard] = useState<Card | null>(null);
   const [fields, setFields] = useState<Record<string, string>>({});
   const [consents, setConsents] = useState({ terms: false, mitc: false, bureau: false });
@@ -38,11 +44,16 @@ export default function Apply({ params }: { params: { id: string } }) {
     });
   }, [params.id]);
 
-  const verifyKyc = async () => {
-    const r = await fetch(`/api/apply/${params.id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "kyc" }) });
+  const act = async (action: string, extra: Record<string, unknown> = {}) => {
+    setBusy(true);
+    setError(null);
+    const r = await fetch(`/api/apply/${params.id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, ...extra }) });
     const d = await r.json();
+    setBusy(false);
     if (r.ok) setApp(d.application);
+    else setError(d.error);
   };
+  const verifyKyc = () => act("kyc", { bureauConsent: bureauOk });
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -66,25 +77,31 @@ export default function Apply({ params }: { params: { id: string } }) {
             <h1>{card.name} application</h1>
             <p className="muted">{done ? `Reference ${app.id}.` : `Pre-filled from your call with Riya. Check the details, complete the rest, and submit. Reference ${app.id}.`}</p>
             {done ? (
-              <div className="panel lead">
-                <h3>Application submitted{app.submittedVia === "call" ? " on your call with Riya" : ""}</h3>
-                <p>Thank you. Your application {app.id} is under review; we will update you by SMS within 2 working days. Approval depends on the bank&apos;s assessment.</p>
-                {app.submittedVia === "call" && (
-                  <>
+              <>
+                <div className="panel lead">
+                  <h3>Application submitted{app.submittedVia === "call" ? " on your call with Riya" : ""}</h3>
+                  {app.submittedVia === "call" && (
                     <div className="kv small">
                       {Object.entries(app.fields).filter(([k, v]) => v && k !== "language").map(([k, v]) => (
-                        <Fragment key={k}><span>{k.replace(/_/g, " ")}</span><b>{k === "mobile" ? v.replace(/^(\d{2})\d{5}(\d{3})$/, "$1•••••$2") : v}</b></Fragment>
+                        <Fragment key={k}><span>{k.replace(/_/g, " ")}</span><b>{v}</b></Fragment>
                       ))}
                     </div>
-                    <h3 style={{ marginTop: 16 }}>Last step: identity verification</h3>
-                    <p className="muted small">Verify your PAN and Aadhaar securely through DigiLocker. Riya never asks for these on a call.</p>
-                    <button className={`btn ${app.kycVerified ? "" : "primary"}`} onClick={verifyKyc} disabled={app.kycVerified}>
-                      {app.kycVerified ? "✓ Identity verified (simulated)" : "Verify with DigiLocker (simulated)"}
-                    </button>
-                  </>
-                )}
+                  )}
+                  {!app.kycVerified && (
+                    <>
+                      <h3 style={{ marginTop: 16 }}>Last step: identity verification and credit check</h3>
+                      <p className="muted small">Verify your PAN and Aadhaar securely through DigiLocker. Riya never asks for these on a call.</p>
+                      {card.minCreditScore !== null && (
+                        <label className="check"><input type="checkbox" checked={bureauOk} onChange={(e) => setBureauOk(e.target.checked)} /> I agree to Aakash Bank checking my credit report with a credit bureau for this application.</label>
+                      )}
+                      <button className="btn primary" onClick={verifyKyc} disabled={busy}>{busy ? "Checking…" : "Verify with DigiLocker (simulated)"}</button>
+                    </>
+                  )}
+                </div>
+                {app.decision && <DecisionPanel app={app} card={card.name} busy={busy} onAccept={() => act("accept_offer")} onActivate={() => act("activate")} />}
+                {error && <div className="error">{error}</div>}
                 <p className="small">Questions: {CONTACT.phone} ({CONTACT.hours}).</p>
-              </div>
+              </>
             ) : (
               <form onSubmit={submit} className="panel form">
                 <h3>Your details</h3>
@@ -122,7 +139,9 @@ export default function Apply({ params }: { params: { id: string } }) {
                   <li>You can close the card any time with no closure charge once dues are cleared.</li>
                 </ul>
                 <label className="check"><input type="checkbox" checked={consents.mitc} onChange={(e) => setConsents({ ...consents, mitc: e.target.checked })} /> I have read the key terms (MITC) and fees above.</label>
-                <label className="check"><input type="checkbox" checked={consents.bureau} onChange={(e) => setConsents({ ...consents, bureau: e.target.checked })} /> I agree to a credit bureau check for this application (optional in this demo).</label>
+                {card.minCreditScore !== null && (
+                  <label className="check"><input type="checkbox" checked={consents.bureau} onChange={(e) => setConsents({ ...consents, bureau: e.target.checked })} /> I agree to Aakash Bank checking my credit report with a credit bureau for this application.</label>
+                )}
                 <label className="check"><input type="checkbox" checked={consents.terms} onChange={(e) => setConsents({ ...consents, terms: e.target.checked })} /> I explicitly request this credit card and agree to the terms and the privacy notice.</label>
                 {error && <div className="error">{error}</div>}
                 <button className="btn primary big" type="submit">Submit application</button>
@@ -131,6 +150,51 @@ export default function Apply({ params }: { params: { id: string } }) {
           </>
         )}
       </main>
+    </div>
+  );
+}
+
+/** What the customer sees after the bank's decision: approved with limit and card status, under review,
+ *  an alternative card they qualify for (issued only if they accept), or a decline with reasons. */
+function DecisionPanel({ app, card, busy, onAccept, onActivate }: { app: AppView; card: string; busy: boolean; onAccept: () => void; onActivate: () => void }) {
+  const d = app.decision!;
+  const i = app.issue;
+  if (d.outcome === "approved")
+    return (
+      <div className="panel decision ok">
+        <h3>🎉 Approved: {card}</h3>
+        <p>Credit limit <b>{inr(d.limit)}</b>. {!i ? "Your card is being issued." : i.status === "active" ? `Your card ends in ${i.last4}.` : i.status === "closed" ? "" : `Your card ending ${i.last4} has been issued and is on its way.`}</p>
+        {i && i.status !== "active" && i.status !== "closed" && (
+          <>
+            <p className="muted small">When it arrives, activate it with a one-time password sent to your registered mobile. Cards not activated within 30 days of issue are closed, as per RBI rules.</p>
+            <button className="btn primary" onClick={onActivate} disabled={busy}>Activate card (OTP simulated)</button>
+          </>
+        )}
+        {i?.status === "active" && <p><b>✓ Card active.</b> You can now use it, and set limits for online, international and contactless use in the app.</p>}
+        {i?.status === "closed" && <p className="muted">This card was closed: {i.closedReason}.</p>}
+      </div>
+    );
+  if (d.outcome === "referred")
+    return (
+      <div className="panel decision">
+        <h3>Under review</h3>
+        <p>{d.reasons.join(" ")} We&apos;ll message you as soon as there is a decision.</p>
+      </div>
+    );
+  if (d.outcome === "counter_offer")
+    return (
+      <div className="panel decision">
+        <h3>We can&apos;t approve the {card} right now</h3>
+        <ul>{d.reasons.map((r) => <li key={r}>{r}</li>)}</ul>
+        <p>You do qualify for the <b>{d.offerCard}</b>, with a credit limit of <b>{inr(d.limit)}</b>. We&apos;ll issue it only if you choose to accept it.</p>
+        <button className="btn primary" onClick={onAccept} disabled={busy}>Accept the {d.offerCard}</button> <a className="btn" href={`/cards/${CARDS.find((c) => c.name === d.offerCard)?.id ?? ""}`} target="_blank">See its fees first</a>
+      </div>
+    );
+  return (
+    <div className="panel decision no">
+      <h3>We&apos;re unable to approve this application at present</h3>
+      <ul>{d.reasons.map((r) => <li key={r}>{r}</li>)}</ul>
+      <p className="small">You can get a free copy of your credit report from any credit bureau once a year. You can reapply after 3 months, or consider the Starter Secured Card, which is backed by a fixed deposit and needs no credit history.</p>
     </div>
   );
 }

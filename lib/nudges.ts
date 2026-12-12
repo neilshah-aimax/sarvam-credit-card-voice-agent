@@ -25,7 +25,10 @@ export const CADENCE = [2, 24, 72];
 const WINDOW_DAYS = 7;
 const MIN_GAP_H = 12;
 
-export type PendingKind = "app_unopened" | "app_incomplete" | "kyc_pending" | "payment_pending";
+export type PendingKind = "app_unopened" | "app_incomplete" | "kyc_pending" | "payment_pending" | "activation_pending";
+
+/** Activation reminders follow the card's own 30-day rule rather than the 7-day sales window. */
+const ACTIVATION_CADENCE = [24, 96, 240];
 export type Pending = {
   kind: PendingKind;
   type: "app" | "pay";
@@ -53,17 +56,20 @@ export async function pendingItems(now = Date.now()): Promise<Pending[]> {
     Math.max(0, ...msgs.filter((m) => m.customerId === cid && m.kind === "reminder" && m.channel !== "chat").map((m) => Date.parse(m.createdAt)));
   const out: Pending[] = [];
   const push = (p: Omit<Pending, "remindersSent" | "nextDueAt" | "blockedReason">) => {
+    const activation = p.kind === "activation_pending";
+    const cadence = activation ? ACTIVATION_CADENCE : CADENCE;
+    const windowDays = activation ? 30 : WINDOW_DAYS;
     const sent = remindersSince(p.entity, p.lastProgressAt);
     const item: Pending = { ...p, remindersSent: sent };
     const c = p.customer;
     if (c.profile.reminders_opt_out) item.blockedReason = "Customer opted out of reminders";
     else if (c.stage === "not_interested") item.blockedReason = "Customer said they are not interested";
     else if (!c.mobile && !c.email) item.blockedReason = "No consented mobile or email (link was shared in chat only)";
-    else if (sent >= CADENCE.length) item.blockedReason = "All reminders sent";
+    else if (sent >= cadence.length) item.blockedReason = "All reminders sent";
     else if ((p.entity.journey ?? []).filter((j) => isReminder(j.step)).length >= 4) item.blockedReason = "Reminder limit for this item reached";
-    else if (now - p.lastProgressAt > WINDOW_DAYS * 24 * H) item.blockedReason = `More than ${WINDOW_DAYS} days since the customer's last activity`;
+    else if (now - p.lastProgressAt > windowDays * 24 * H) item.blockedReason = `More than ${windowDays} days since the customer's last activity`;
     else {
-      const due = p.lastProgressAt + (CADENCE[sent] * H) / scale();
+      const due = p.lastProgressAt + (cadence[sent] * H) / scale();
       const gapOk = lastReminderAt(c.id) + (MIN_GAP_H * H) / scale();
       item.nextDueAt = intoSendWindow(Math.max(due, gapOk));
     }
@@ -73,7 +79,9 @@ export async function pendingItems(now = Date.now()): Promise<Pending[]> {
     const c = byId.get(a.customerId);
     if (!c) continue;
     const steps = new Set((a.journey ?? []).map((j) => j.step));
-    if (a.status === "submitted") {
+    if (a.issue && (a.issue.status === "dispatched" || a.issue.status === "delivered")) {
+      push({ kind: "activation_pending", type: "app", id: a.id, customer: c, entity: a, card: a.card, lastProgressAt: Date.parse(a.issue.deliveredAt ?? a.issue.dispatchedAt ?? a.issue.issuedAt) });
+    } else if (a.status === "submitted") {
       if (!a.kycVerified) push({ kind: "kyc_pending", type: "app", id: a.id, customer: c, entity: a, card: a.card, lastProgressAt: lastProgress(a) });
     } else if (a.status === "sent") {
       const opened = steps.has("link_opened") || steps.has("page_viewed");
@@ -97,6 +105,7 @@ const TEMPLATE: Record<PendingKind, TemplateKind> = {
   app_incomplete: "nudge_app_incomplete",
   kyc_pending: "nudge_kyc",
   payment_pending: "nudge_payment",
+  activation_pending: "nudge_activate",
 };
 
 /** Send one reminder for an item. `force` skips the timing rules (staff "send now"), not the opt-out rules. */
@@ -110,8 +119,9 @@ export async function sendReminder(p: Pending, baseUrl: string, force = false) {
   }
   const c = p.customer;
   const n = p.remindersSent + 1;
-  const final = n === CADENCE.length;
-  const link = `${baseUrl}/${p.type === "app" ? "apply" : "pay"}/${p.id}`;
+  const activation = p.kind === "activation_pending";
+  const final = n === (activation ? ACTIVATION_CADENCE : CADENCE).length;
+  const link = `${baseUrl}/${activation ? "activate" : p.type === "app" ? "apply" : "pay"}/${p.id}`;
   const card = CARDS.find((x) => x.name === p.card);
   const pay = p.type === "pay" ? (p.entity as Payment) : undefined;
   const vars = {
@@ -122,8 +132,9 @@ export async function sendReminder(p: Pending, baseUrl: string, force = false) {
     purpose: pay?.purpose,
     expiry: pay ? formatIndia(new Date(Date.parse(pay.createdAt) + 7 * 24 * H)) : undefined,
     help: `${baseUrl}/talk${card ? `?card=${card.id}` : ""}`,
+    last4: (p.entity as Application).issue?.last4,
   };
-  const template: TemplateKind = final && p.type === "app" ? "nudge_final" : TEMPLATE[p.kind];
+  const template: TemplateKind = final && p.type === "app" && !activation ? "nudge_final" : TEMPLATE[p.kind];
   const body = render(template, c.language, vars);
   const channel = c.mobile ? "sms" : "email";
   await sendMessage({ customerId: c.id, channel, to: (c.mobile ?? c.email)!, kind: "reminder", link, body, ref: { type: p.type, id: p.id }, language: c.language });
@@ -132,7 +143,7 @@ export async function sendReminder(p: Pending, baseUrl: string, force = false) {
   else await db.savePayment(p.entity as Payment);
 
   // After the last reminder: one assisted callback, only if the customer agreed to be contacted.
-  if (final && c.profile.contact_consent) {
+  if (final && !activation && c.profile.contact_consent) {
     const existing = (await db.listCallbacks()).some((cb) => cb.customerId === c.id && cb.topic.startsWith("Help completing") && cb.status === "scheduled");
     if (!existing) {
       const due = nextCallSlot(new Date(now + (24 * H) / scale()));

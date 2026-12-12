@@ -17,6 +17,8 @@ import { render } from "../lib/templates.ts";
 import { sendMessage } from "../lib/messaging.ts";
 import { funnelIndex, stepsDone } from "../lib/funnel.ts";
 import { pendingItems, sendReminder } from "../lib/nudges.ts";
+import { decide, parseIncome, runDecision, acceptOffer, activateCard } from "../lib/underwriting.ts";
+import { CARDS } from "../lib/knowledge.ts";
 import { db, type Call, type Customer } from "../lib/store.ts";
 
 test("FAQ search finds fee, lounge, score and document answers", () => {
@@ -199,8 +201,9 @@ test("funnel and reminders follow what actually happened", async () => {
   assert.equal(funnelIndex(c, [app], []), 3); // application started
   const opened = { ...app, journey: [...app.journey, { step: "link_opened", at: iso(now - 3 * 3600_000) }] };
   assert.equal(funnelIndex(c, [opened], []), 4); // application opened
-  assert.equal(funnelIndex(c, [{ ...opened, status: "submitted", kycVerified: true }], [{ id: "P", customerId: c.id, amount: 590, purpose: "fee", status: "paid", createdAt: iso(now) }]), 9);
-  // Paying does not count as having submitted an application the customer never submitted.
+  const active = { ...opened, status: "submitted" as const, kycVerified: true, issue: { last4: "1234", limit: 100000, issuedAt: iso(now), status: "active" as const } };
+  assert.equal(funnelIndex(c, [{ ...active, decision: { outcome: "approved" as const, reasons: [], checks: [], bureau: { score: 780, enquiries6m: 0, activeCards: 1, worstDelinquency: "None", obligationsMonthly: 0, simulated: true as const }, decidedAt: iso(now), by: "engine" as const } }], []), 9);
+  // Paying a fee is not progress through the funnel: the application was never submitted.
   assert.ok(!stepsDone(c, [opened], [{ id: "P", customerId: c.id, amount: 590, purpose: "fee", status: "paid", createdAt: iso(now) }]).has(5));
 
   // Link sent 3 hours ago, never opened: first reminder is due, in Hindi.
@@ -219,4 +222,47 @@ test("funnel and reminders follow what actually happened", async () => {
   await db.saveCustomer({ ...c, profile: { ...c.profile, reminders_opt_out: iso(now) } });
   p = (await pendingItems(now)).find((x) => x.id === "APP-FUN")!;
   assert.match(p.blockedReason!, /opted out/);
+});
+
+test("credit decision: rules, reasons, counter-offer with consent, activation", async () => {
+  assert.equal(parseIncome("Rs 50,000 to 1 lakh"), 50000);
+  assert.equal(parseIncome("75000 to 2.5 lakh"), 75000);
+  assert.equal(parseIncome("2.5 lakh+"), 250000);
+  const iso = new Date().toISOString();
+  const cust = { id: "CUS-UW", name: "Ravi", mobile: "9000000001", visitorIds: [], language: "en-IN", stage: "application_submitted" as const, profile: {}, callIds: [], createdAt: iso, updatedAt: iso };
+  const card = (id: string) => CARDS.find((c) => c.id === id)!;
+  const good = { score: 790, enquiries6m: 1, activeCards: 1, worstDelinquency: "None", obligationsMonthly: 5000, simulated: true as const };
+  const mk = (income: string, cardName: string) => ({ id: "APP-UW", customerId: cust.id, card: cardName, fields: { name: "Ravi Kumar", income_range: income, employment: "Salaried" }, status: "submitted" as const, kycVerified: true, createdAt: iso });
+
+  // Good profile, enough income: approved with a limit within the card's cap.
+  let d = decide(mk("1 lakh to 2 lakh", card("travel-plus").name), cust, card("travel-plus"), good);
+  assert.equal(d.outcome, "approved");
+  assert.ok(d.limit! >= 25000 && d.limit! <= 500000);
+
+  // Income too low for Travel Plus but fine for a cheaper card: offered, not issued.
+  d = decide(mk("30,000 to 50,000", card("travel-plus").name), cust, card("travel-plus"), good);
+  assert.equal(d.outcome, "counter_offer");
+  assert.ok(d.offerCard && d.offerCard !== card("travel-plus").name);
+  assert.match(d.reasons.join(" "), /income is below/);
+
+  // New to credit: no unsecured card; declined with a reason.
+  d = decide(mk("1 lakh to 2 lakh", card("everyday-cashback").name), cust, card("everyday-cashback"), { ...good, score: null });
+  assert.equal(d.outcome, "declined");
+  assert.match(d.reasons.join(" "), /credit history/);
+
+  // Score just below the minimum: referred to a credit officer.
+  d = decide(mk("1 lakh to 2 lakh", card("travel-plus").name), cust, card("travel-plus"), { ...good, score: card("travel-plus").minCreditScore! - 10 });
+  assert.equal(d.outcome, "referred");
+
+  // Counter-offer accepted -> approved, card issued; activation converts.
+  await db.saveCustomer(cust);
+  const app = { ...mk("30,000 to 50,000", card("travel-plus").name), decision: decide(mk("30,000 to 50,000", card("travel-plus").name), cust, card("travel-plus"), good) };
+  await db.saveApplication(app);
+  const accepted = await acceptOffer(app, "https://bank.example");
+  assert.equal(accepted.decision!.outcome, "approved");
+  assert.equal(accepted.card, app.decision.offerCard);
+  assert.equal(accepted.issue!.status, "dispatched");
+  const activated = await activateCard(accepted);
+  assert.equal(activated.issue!.status, "active");
+  assert.equal((await db.getCustomer(cust.id))!.stage, "converted");
 });

@@ -62,8 +62,21 @@ export async function identityContext(call: Call, customer: Customer): Promise<s
   if (id.status === "verified") {
     const history = await callHistory(customer, call.id);
     const profile = Object.entries(customer.profile).filter(([k]) => !["contact_consent"].includes(k)).map(([k, v]) => `${k.replace(/_/g, " ")}: ${v}`).join("; ");
+    const apps = (await db.listApplications()).filter((a) => a.customerId === customer.id);
+    const appLines = apps.map((a) => {
+      const d = a.decision;
+      const state = a.issue
+        ? `card ending ${a.issue.last4} ${a.issue.status}${a.issue.status === "active" ? "" : `, limit Rs ${a.issue.limit.toLocaleString("en-IN")}`}`
+        : d
+          ? `${d.outcome.replace("_", " ")}${d.offerCard ? ` (offered ${d.offerCard})` : ""}${d.reasons.length ? `: ${d.reasons.join(" ")}` : ""}`
+          : a.status === "submitted"
+            ? a.kycVerified ? "submitted, decision pending" : "submitted, identity check (DigiLocker) pending"
+            : a.status === "sent" ? "link sent, not submitted yet" : "being filled";
+      return `${a.card} (${a.id}): ${state}`;
+    });
     return [
       `# IDENTITY: VERIFIED (${customer.name ?? "customer"})`,
+      appLines.length ? `Applications:\n${appLines.map((l) => `- ${l}`).join("\n")}` : "No applications yet.",
       `You may refer to earlier calls naturally, for example "As per our call on 12 December, you had mentioned…". Confirm rather than re-ask what they already told you.`,
       history.length ? `Earlier calls:\n${history.map((h) => `- ${h}`).join("\n")}` : "No earlier analysed calls.",
       `On record: city ${customer.city ?? "unknown"}${profile ? `; ${profile}` : ""}${customer.mobile ? "; consented mobile on file" : ""}.`,

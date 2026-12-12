@@ -157,6 +157,7 @@ export const TOOL_SPECS = [
         properties: {
           details_read_back: { type: "boolean", description: "You read the filled details back and the customer said they are correct" },
           customer_confirmed: { type: "boolean", description: "The customer clearly said yes to submitting the application" },
+          credit_check_consent: { type: "boolean", description: "The customer agreed to Aakash Bank checking their credit report with a credit bureau (not needed for the secured card)" },
         },
         required: ["details_read_back", "customer_confirmed"],
       },
@@ -551,6 +552,8 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
       call.compliance.push(event("fee_disclosure", "prevented", "Submission attempted before fees were stated.", "Blocked; Riya states the fees first."));
       return JSON.stringify({ ok: false, error: `State the fees first: joining fee Rs ${card.joiningFee} + GST, annual fee Rs ${card.annualFee} + GST (${card.feeWaiver}); interest 3.6% a month only if the bill is not paid in full. Then ask again for their yes.` });
     }
+    if (card.minCreditScore !== null && args.credit_check_consent !== true)
+      return JSON.stringify({ ok: false, error: "Ask for consent to check their credit report with a credit bureau (needed to decide on the application), then call again with credit_check_consent true." });
     if (args.details_read_back !== true) return JSON.stringify({ ok: false, error: "Read the details back to the customer and ask them to confirm they are correct first." });
     if (args.customer_confirmed !== true) {
       call.compliance.push(event("explicit_consent_card", "prevented", "Submission attempted without the customer's explicit yes.", "Blocked; Riya must ask clearly and wait for a yes."));
@@ -564,6 +567,7 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
     app.consents = {
       application: `Verbal yes on recorded call ${call.id}`,
       fees_and_terms: "Fees and key terms stated on the call; full MITC sent by SMS",
+      bureau: card.minCreditScore === null ? "Not needed (secured card)" : `Given verbally on recorded call ${call.id}`,
       at: now,
     };
     call.compliance.push(event("explicit_consent_card", "info", "Customer gave an explicit, recorded yes after the details and fees were read back.", "Application submitted on the call."));

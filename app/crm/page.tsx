@@ -9,7 +9,7 @@ export default async function CRM({ searchParams }: { searchParams: { step?: str
   await runMigrations().catch(() => {});
   const [all, calls, apps, pays] = await Promise.all([db.listCustomers(), db.listCalls(), db.listApplications(), db.listPayments()]);
   const idx = new Map(all.map((c) => [c.id, funnelIndex(c, apps, pays)]));
-  const side = new Map(all.map((c) => [c.id, sideStatus(c)]));
+  const side = new Map(all.map((c) => [c.id, sideStatus(c, apps, pays)]));
   const done = new Map(all.map((c) => [c.id, stepsDone(c, apps, pays)]));
   const reached = (i: number) => all.filter((c) => done.get(c.id)!.has(i)).length;
   const here = (i: number) => all.filter((c) => idx.get(c.id) === i).length;
@@ -35,7 +35,7 @@ export default async function CRM({ searchParams }: { searchParams: { step?: str
           <div><span>Avg sentiment</span><b>{avg(analysed.map((c) => c.analytics!.sentiment)) ?? "–"}</b></div>
           <div><span>Avg willingness</span><b>{avg(analysed.map((c) => c.analytics!.willingness)) ?? "–"}</b></div>
           <div><span>Applications submitted</span><b>{apps.filter((a) => a.status === "submitted").length}</b></div>
-          <div><span>Converted (paid)</span><b>{pays.filter((p) => p.status === "paid").length}</b></div>
+          <div><span>Cards activated</span><b>{apps.filter((a) => a.issue?.status === "active").length}</b></div>
         </div>
 
         <section className="panel">
@@ -86,7 +86,7 @@ export default async function CRM({ searchParams }: { searchParams: { step?: str
                     <td><Score value={c.avgWillingness} /></td>
                     <td className="clip">{c.latestCallSummary ?? <span className="muted">–</span>}</td>
                     <td className="clip">{c.accountSummary ?? <span className="muted">–</span>}</td>
-                    <td><span className={`stage ${idx.get(c.id)! >= 9 ? "st-converted" : idx.get(c.id)! >= 5 ? "st-application_submitted" : ""}`}>{FUNNEL[idx.get(c.id)!].label}</span>{side.get(c.id)!.length ? <><br /><span className="muted small">{side.get(c.id)!.map((k) => SIDE.find((x) => x.key === k)!.label).join(", ")}</span></> : null}</td>
+                    <td><span className={`stage ${idx.get(c.id)! >= 9 ? "st-converted" : idx.get(c.id)! >= 7 ? "st-application_submitted" : ""}`}>{FUNNEL[idx.get(c.id)!].label}</span>{side.get(c.id)!.length ? <><br /><span className="muted small">{side.get(c.id)!.map((k) => SIDE.find((x) => x.key === k)!.label).join(", ")}</span></> : null}</td>
                     <td>{c.callIds.length}</td>
                     <td className="small">{fmtDate(c.updatedAt)}</td>
                   </tr>

@@ -12,6 +12,7 @@ const STATE: Record<string, string> = {
   app_incomplete: "Application opened, not submitted",
   kyc_pending: "Submitted, identity check pending",
   payment_pending: "Payment not made",
+  activation_pending: "Card issued, not activated",
 };
 const STEP: Record<string, string> = {
   link_sent: "Link sent",
@@ -22,6 +23,16 @@ const STEP: Record<string, string> = {
   kyc_verified: "Identity verified",
   method_selected: "Chose payment method",
   paid: "Paid",
+  decision_approved: "Approved",
+  decision_referred: "Referred to credit officer",
+  decision_declined: "Declined",
+  decision_counter_offer: "Offered another card",
+  offer_accepted: "Accepted the other card",
+  card_issued: "Card issued",
+  card_dispatched: "Card dispatched",
+  card_delivered: "Card delivered",
+  card_activated: "Card activated",
+  card_closed: "Card closed",
 };
 const label = (j: JourneyEvent) => (j.step.startsWith("reminder_") ? `Reminder ${j.step.split("_")[1]}` : STEP[j.step] ?? j.step);
 
@@ -63,7 +74,7 @@ export default async function FollowUps() {
                       ))}
                     </ol>
                   </td>
-                  <td>{p.remindersSent} of {CADENCE.length}</td>
+                  <td>{p.remindersSent} of {p.kind === "activation_pending" ? 3 : CADENCE.length}</td>
                   <td className="small">{p.blockedReason ? <span className="muted">{p.blockedReason}</span> : p.nextDueAt ? formatIndia(new Date(p.nextDueAt)) : "–"}</td>
                   <td>
                     {!p.blockedReason && (

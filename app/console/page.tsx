@@ -17,6 +17,8 @@ const STACK = [
   { name: "CRM database", role: "Customer records", detail: "Matched by mobile number or browser; stage, profile and history", kind: "data", href: "/crm" },
   { name: "Applications", role: "Live application form", detail: "Filled in on the call; identity checked by the customer via DigiLocker", kind: "data", href: "/crm" },
   { name: "Payments", role: "Payment links", detail: "Joining fee or fixed deposit, simulated gateway", kind: "data" },
+  { name: "Credit decision engine (simulated)", role: "Underwriting", detail: "Bureau report, policy rules, credit limit; refers borderline cases to a credit officer", kind: "data", href: "/decisions" },
+  { name: "Card management system (simulated)", role: "Issue and activate", detail: "Card issued, dispatched, activated with OTP; closed if not activated in 30 days", kind: "data", href: "/decisions" },
   { name: "Messaging gateway", role: "SMS and email", detail: "Application, payment, callback and card-detail messages", kind: "data", href: "/inbox" },
   { name: "Callback scheduler", role: "Booked callbacks", detail: "Reminder at the booked time, within 9 AM to 8 PM", kind: "data", href: "/callbacks" },
   { name: "Call records and analytics", role: "After the call", detail: "Transcript, summary, sentiment and willingness to buy", kind: "data", href: "/analytics" },
@@ -35,6 +37,8 @@ export default async function Console() {
     analytics: `${calls.filter((c) => c.analytics).length} analysed`,
     callbacks: `${cbs.filter((c) => c.status === "scheduled").length} upcoming`,
     inbox: `${msgs.length} messages`,
+    followups: "links and reminders",
+    decisions: "credit decisions",
   };
   return (
     <div className="staff">

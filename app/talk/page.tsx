@@ -650,6 +650,17 @@ export default function Talk() {
                   {liveApp.kycVerified ? "✓ Verified" : "Verify with DigiLocker (simulated)"}
                 </button>
               </div>
+              {(liveApp as Application & { decision?: { outcome: string; limit?: number; offerCard?: string } }).decision && (
+                <p className="la-decision">
+                  {(() => {
+                    const d = (liveApp as Application & { decision: { outcome: string; limit?: number; offerCard?: string } }).decision;
+                    if (d.outcome === "approved") return <>🎉 <b>Approved</b> with a credit limit of ₹{(d.limit ?? 0).toLocaleString("en-IN")}. Your card is on its way.</>;
+                    if (d.outcome === "referred") return <><b>Under review</b> by our credit team. We&apos;ll message you within 2 working days.</>;
+                    if (d.outcome === "counter_offer") return <>You qualify for the <b>{d.offerCard}</b> instead. <a href={`/apply/${liveApp.id}`} target="_blank">See and decide</a></>;
+                    return <>We can&apos;t approve this card at present. <a href={`/apply/${liveApp.id}`} target="_blank">See the reasons</a></>;
+                  })()}
+                </p>
+              )}
               <p className="muted small">
                 Reference {liveApp.id}
                 {liveApp.status === "submitted" ? " · submitted with your recorded consent." : " · just say any correction and Riya will update it."}{" "}

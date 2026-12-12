@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { dispatchDueCallbacks } from "@/lib/callbacks";
 import { runDueReminders } from "@/lib/nudges";
+import { closeUnactivatedCards } from "@/lib/underwriting";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -14,5 +15,6 @@ export async function GET(req: NextRequest) {
   const base = `${proto}://${req.headers.get("host")}`;
   const sent = await dispatchDueCallbacks(base);
   const reminders = await runDueReminders(base);
+  await closeUnactivatedCards();
   return NextResponse.json({ ok: true, reminded: sent, reminders });
 }

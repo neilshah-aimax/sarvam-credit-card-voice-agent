@@ -79,6 +79,42 @@ const T: Record<string, Record<MsgLang, string>> = {
     "mr-IN": "Aakash Bank: प्रिय {name}, तुमच्या {card} अर्जाबद्दल हा आमचा शेवटचा reminder आहे. मदत हवी असल्यास Riya शी येथे बोला: {help} , किंवा हा संदेश दुर्लक्षित करा. अर्ज: {link}",
     "gu-IN": "Aakash Bank: પ્રિય {name}, આપની {card} અરજી વિશે આ અમારું છેલ્લું reminder છે. મદદ જોઈએ તો Riya સાથે અહીં વાત કરો: {help} , અથવા આ સંદેશ અવગણો. અરજી: {link}",
   },
+  decision_approved: {
+    "en-IN": "Aakash Bank: Congratulations {name}, your {card} is approved with a credit limit of {limit}. Your card is being issued; we'll message you when it's on its way. Details: {link}",
+    "hi-IN": "Aakash Bank: बधाई हो {name}, आपका {card} {limit} की credit limit के साथ मंज़ूर हो गया है। आपका card जारी किया जा रहा है; भेजे जाने पर हम आपको संदेश भेजेंगे। विवरण: {link}",
+    "mr-IN": "Aakash Bank: अभिनंदन {name}, तुमचे {card} {limit} च्या credit limit सह मंजूर झाले आहे. तुमचे card जारी केले जात आहे; पाठवल्यावर आम्ही तुम्हाला संदेश पाठवू. तपशील: {link}",
+    "gu-IN": "Aakash Bank: અભિનંદન {name}, આપનું {card} {limit} ની credit limit સાથે મંજૂર થયું છે. આપનું card જારી થઈ રહ્યું છે; મોકલાય ત્યારે અમે આપને સંદેશ મોકલીશું. વિગતો: {link}",
+  },
+  decision_referred: {
+    "en-IN": "Aakash Bank: Dear {name}, thank you for applying for the {card}. Our credit team is reviewing application {id} and will update you within 2 working days. Status: {link}",
+    "hi-IN": "Aakash Bank: प्रिय {name}, {card} के लिए आवेदन करने के लिए धन्यवाद। हमारी credit टीम आवेदन {id} की समीक्षा कर रही है और 2 कार्य दिवसों में आपको सूचित करेगी। स्थिति: {link}",
+    "mr-IN": "Aakash Bank: प्रिय {name}, {card} साठी अर्ज केल्याबद्दल धन्यवाद. आमची credit टीम अर्ज {id} ची तपासणी करत आहे आणि 2 कामकाजाच्या दिवसांत कळवेल. स्थिती: {link}",
+    "gu-IN": "Aakash Bank: પ્રિય {name}, {card} માટે અરજી કરવા બદલ આભાર. અમારી credit ટીમ અરજી {id} ની સમીક્ષા કરી રહી છે અને 2 કામકાજના દિવસમાં જાણ કરશે. સ્થિતિ: {link}",
+  },
+  decision_counter: {
+    "en-IN": "Aakash Bank: Dear {name}, we can't approve the {card} right now, but you qualify for the {offer}. It will be issued only if you accept: {link}",
+    "hi-IN": "Aakash Bank: प्रिय {name}, हम अभी {card} मंज़ूर नहीं कर सकते, लेकिन आप {offer} के लिए योग्य हैं। यह केवल आपकी स्वीकृति पर ही जारी होगा: {link}",
+    "mr-IN": "Aakash Bank: प्रिय {name}, आम्ही सध्या {card} मंजूर करू शकत नाही, पण तुम्ही {offer} साठी पात्र आहात. तुम्ही स्वीकारल्यासच ते जारी होईल: {link}",
+    "gu-IN": "Aakash Bank: પ્રિય {name}, અમે હાલમાં {card} મંજૂર કરી શકતા નથી, પણ આપ {offer} માટે પાત્ર છો. આપ સ્વીકારો તો જ તે જારી થશે: {link}",
+  },
+  decision_declined: {
+    "en-IN": "Aakash Bank: Dear {name}, we're unable to approve your {card} application at present. Reason: {reasons} You can get a free credit report from any credit bureau once a year. Details: {link}",
+    "hi-IN": "Aakash Bank: प्रिय {name}, हम अभी आपका {card} आवेदन मंज़ूर नहीं कर पा रहे हैं। कारण: {reasons} आप साल में एक बार किसी भी credit bureau से मुफ़्त credit report ले सकते हैं। विवरण: {link}",
+    "mr-IN": "Aakash Bank: प्रिय {name}, आम्ही सध्या तुमचा {card} अर्ज मंजूर करू शकत नाही. कारण: {reasons} तुम्ही वर्षातून एकदा कोणत्याही credit bureau कडून मोफत credit report घेऊ शकता. तपशील: {link}",
+    "gu-IN": "Aakash Bank: પ્રિય {name}, અમે હાલમાં આપની {card} અરજી મંજૂર કરી શકતા નથી. કારણ: {reasons} આપ વર્ષમાં એકવાર કોઈપણ credit bureau પાસેથી મફત credit report મેળવી શકો છો. વિગતો: {link}",
+  },
+  card_dispatched: {
+    "en-IN": "Aakash Bank: Your {card} ending {last4} (limit {limit}) is on its way. When it arrives, activate it here: {link} . We will never ask for your OTP, CVV or PIN.",
+    "hi-IN": "Aakash Bank: आपका {card} (आख़िरी अंक {last4}, limit {limit}) भेज दिया गया है। मिलने पर इसे यहाँ activate करें: {link} . हम कभी आपका OTP, CVV या PIN नहीं माँगते।",
+    "mr-IN": "Aakash Bank: तुमचे {card} (शेवटचे अंक {last4}, limit {limit}) पाठवले आहे. मिळाल्यावर ते येथे activate करा: {link} . आम्ही कधीही OTP, CVV किंवा PIN विचारत नाही.",
+    "gu-IN": "Aakash Bank: આપનું {card} (છેલ્લા અંક {last4}, limit {limit}) મોકલી દેવાયું છે. મળે ત્યારે તેને અહીં activate કરો: {link} . અમે ક્યારેય OTP, CVV કે PIN માંગતા નથી.",
+  },
+  nudge_activate: {
+    "en-IN": "Aakash Bank: Dear {name}, your {card} ending {last4} is ready to use. Activate it here: {link} . As per RBI rules, cards not activated within 30 days of issue are closed.",
+    "hi-IN": "Aakash Bank: प्रिय {name}, आपका {card} (आख़िरी अंक {last4}) इस्तेमाल के लिए तैयार है। इसे यहाँ activate करें: {link} . RBI नियमों के अनुसार, जारी होने के 30 दिन में activate न होने पर card बंद हो जाता है।",
+    "mr-IN": "Aakash Bank: प्रिय {name}, तुमचे {card} (शेवटचे अंक {last4}) वापरण्यासाठी तयार आहे. ते येथे activate करा: {link} . RBI नियमांनुसार, जारी झाल्यापासून 30 दिवसांत activate न केलेले card बंद केले जाते.",
+    "gu-IN": "Aakash Bank: પ્રિય {name}, આપનું {card} (છેલ્લા અંક {last4}) વાપરવા માટે તૈયાર છે. તેને અહીં activate કરો: {link} . RBI નિયમો મુજબ, જારી થયાના 30 દિવસમાં activate ન થયેલું card બંધ થાય છે.",
+  },
 };
 
 const FOOTER: Record<MsgLang, string> = {

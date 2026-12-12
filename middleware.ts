@@ -10,4 +10,4 @@ export function middleware(req: NextRequest) {
   return NextResponse.redirect(url);
 }
 
-export const config = { matcher: ["/console/:path*", "/monitor/:path*", "/crm/:path*", "/calls/:path*", "/analytics/:path*", "/callbacks/:path*", "/followups/:path*", "/api/followups/:path*", "/inbox/:path*", "/api/monitor/:path*"] };
+export const config = { matcher: ["/console/:path*", "/monitor/:path*", "/crm/:path*", "/calls/:path*", "/analytics/:path*", "/callbacks/:path*", "/followups/:path*", "/decisions/:path*", "/api/decisions/:path*", "/api/followups/:path*", "/inbox/:path*", "/api/monitor/:path*"] };
