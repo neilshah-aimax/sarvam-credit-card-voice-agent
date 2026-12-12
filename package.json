@@ -1,0 +1,31 @@
+{
+  "name": "sarvam-credit-card-voice-agent",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Real-time voice agent that sells credit cards, built on Sarvam AI (Saaras STT, Sarvam-105B, Bulbul TTS).",
+  "scripts": {
+    "predev": "node scripts/copy-vad-assets.mjs",
+    "dev": "next dev",
+    "prebuild": "node scripts/copy-vad-assets.mjs",
+    "build": "next build",
+    "start": "next start",
+    "test": "node --experimental-strip-types --test tests/agent.test.ts"
+  },
+  "dependencies": {
+    "@ricky0123/vad-web": "0.0.31",
+    "next": "14.2.35",
+    "onnxruntime-web": "1.31.1",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "sarvamai": "1.1.23"
+  },
+  "devDependencies": {
+    "@types/node": "^20.17.6",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "typescript": "^5.6.3"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
