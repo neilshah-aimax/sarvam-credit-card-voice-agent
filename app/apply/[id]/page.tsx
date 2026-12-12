@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import type { Card } from "@/lib/knowledge";
 import type { Application } from "@/lib/store";
 import { CONTACT } from "@/lib/greetings";
@@ -24,6 +24,7 @@ export default function Apply({ params }: { params: { id: string } }) {
   const [kyc, setKyc] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
+  const startedRef = useRef(false);
 
   useEffect(() => {
     fetch(`/api/apply/${params.id}`).then(async (r) => {
@@ -32,6 +33,7 @@ export default function Apply({ params }: { params: { id: string } }) {
       setApp(d.application);
       setCard(d.card);
       setFields(d.application.fields);
+      void fetch("/api/track", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ type: "app", id: params.id, step: "page_viewed" }) });
       if (d.application.status === "submitted") setDone(true);
     });
   }, [params.id]);
@@ -90,7 +92,13 @@ export default function Apply({ params }: { params: { id: string } }) {
                   {FIELDS.map((f) => (
                     <label key={f.key}>
                       <span>{f.label}{app.fields[f.key] ? " · from your call" : ""}</span>
-                      <input value={fields[f.key] ?? ""} placeholder={f.placeholder} onChange={(e) => setFields({ ...fields, [f.key]: e.target.value })} />
+                      <input value={fields[f.key] ?? ""} placeholder={f.placeholder} onChange={(e) => {
+                        if (!startedRef.current) {
+                          startedRef.current = true;
+                          void fetch("/api/track", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ type: "app", id: params.id, step: "form_started" }) });
+                        }
+                        setFields({ ...fields, [f.key]: e.target.value });
+                      }} />
                     </label>
                   ))}
                   <label>

@@ -13,6 +13,10 @@ import { toSpeech, indianWords } from "../lib/speech.ts";
 import { parseIndiaLocal, validateCallbackTime } from "../lib/callbacks.ts";
 import { confirmIdentity, identityContext, normCity, sameName, nameProblem, firstName } from "../lib/identity.ts";
 import { runMigrations } from "../lib/migrations.ts";
+import { render } from "../lib/templates.ts";
+import { sendMessage } from "../lib/messaging.ts";
+import { funnelIndex, stepsDone } from "../lib/funnel.ts";
+import { pendingItems, sendReminder } from "../lib/nudges.ts";
 import { db, type Call, type Customer } from "../lib/store.ts";
 
 test("FAQ search finds fee, lounge, score and document answers", () => {
@@ -173,4 +177,46 @@ test("names: English letters only, one spelling everywhere", async () => {
   assert.equal(c!.name, "Neil");
   assert.equal(c!.latestCallSummary, "Neil asked about cards.");
   assert.equal(c!.accountSummary, "Neil is salaried.");
+});
+
+test("messages: customer's language, tracked link, opt-out", async () => {
+  assert.match(render("payment_link", "gu-IN", { name: "Neil", amount: "Rs 590", purpose: "Joining fee" }), /પ્રિય Neil.*Rs 590/);
+  assert.match(render("payment_link", "hi-IN", { name: "Neil" }), /प्रिय Neil/);
+  const m = await sendMessage({ customerId: "CUS-X", channel: "sms", to: "9876543210", kind: "payment", link: "https://bank.example/pay/PAY-1", body: render("payment_link", "en-IN", { name: "Neil", amount: "Rs 590", purpose: "fee" }), ref: { type: "pay", id: "PAY-1" } });
+  assert.equal(m.trackedLink, `https://bank.example/l/${m.id}`);
+  assert.match(m.body, new RegExp(`https://bank.example/l/${m.id}`));
+  assert.match(m.body, new RegExp(`Stop reminders: https://bank.example/stop/${m.id}`));
+  assert.doesNotMatch(m.body, /\/pay\/PAY-1/);
+});
+
+test("funnel and reminders follow what actually happened", async () => {
+  const now = Date.now();
+  const iso = (ms: number) => new Date(ms).toISOString();
+  const c = { id: "CUS-FUN", name: "Asha", mobile: "9123456780", visitorIds: [], language: "hi-IN", stage: "application_sent" as const, profile: { contact_consent: iso(now) }, callIds: ["C1"], createdAt: iso(now), updatedAt: iso(now) };
+  await db.saveCustomer(c);
+  const app = { id: "APP-FUN", customerId: c.id, card: "Aakash Travel Plus Card", fields: {}, status: "sent" as const, createdAt: iso(now - 3 * 3600_000), journey: [{ step: "link_sent", at: iso(now - 3 * 3600_000) }] };
+  await db.saveApplication(app);
+  assert.equal(funnelIndex(c, [app], []), 3); // application started
+  const opened = { ...app, journey: [...app.journey, { step: "link_opened", at: iso(now - 3 * 3600_000) }] };
+  assert.equal(funnelIndex(c, [opened], []), 4); // application opened
+  assert.equal(funnelIndex(c, [{ ...opened, status: "submitted", kycVerified: true }], [{ id: "P", customerId: c.id, amount: 590, purpose: "fee", status: "paid", createdAt: iso(now) }]), 9);
+  // Paying does not count as having submitted an application the customer never submitted.
+  assert.ok(!stepsDone(c, [opened], [{ id: "P", customerId: c.id, amount: 590, purpose: "fee", status: "paid", createdAt: iso(now) }]).has(5));
+
+  // Link sent 3 hours ago, never opened: first reminder is due, in Hindi.
+  let p = (await pendingItems(now)).find((x) => x.id === "APP-FUN")!;
+  assert.equal(p.kind, "app_unopened");
+  // Due now, or held until 9 AM if it is night in India.
+  assert.ok(p.nextDueAt! <= now || p.nextDueAt! - now < 9.5 * 3600_000);
+  assert.ok([9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19].includes(Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", hour: "2-digit", hour12: false }).format(new Date(Math.max(p.nextDueAt!, now)))) ) || p.nextDueAt! <= now);
+  const r = await sendReminder(p, "https://bank.example", true);
+  assert.equal(r.sent, true);
+  p = (await pendingItems(now)).find((x) => x.id === "APP-FUN")!;
+  assert.equal(p.remindersSent, 1);
+  assert.ok(p.nextDueAt! > now); // next one waits
+
+  // Opted out: no more reminders.
+  await db.saveCustomer({ ...c, profile: { ...c.profile, reminders_opt_out: iso(now) } });
+  p = (await pendingItems(now)).find((x) => x.id === "APP-FUN")!;
+  assert.match(p.blockedReason!, /opted out/);
 });

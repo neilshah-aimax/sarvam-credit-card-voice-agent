@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { CARDS } from "@/lib/knowledge";
-import { advanceStage, db } from "@/lib/store";
+import { addJourney, advanceStage, db } from "@/lib/store";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -24,6 +24,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
   // details come back to the bank directly, never through the call or the agent.
   if (body.action === "kyc") {
     app.kycVerified = true;
+    addJourney(app, "kyc_verified", "DigiLocker (simulated)");
     app.updatedAt = new Date().toISOString();
     await db.saveApplication(app);
     const fields = { ...app.fields, mobile: app.fields.mobile ? app.fields.mobile.replace(/^(\d{2})\d{5}(\d{3})$/, "$1•••••$2") : "" };
@@ -36,6 +37,8 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
   for (const k of allowed) if (body.fields?.[k] !== undefined) app.fields[k] = String(body.fields[k]).slice(0, 200);
   app.status = "submitted";
   app.submittedVia = "form";
+  addJourney(app, "submitted", "on the form");
+  addJourney(app, "kyc_verified", "DigiLocker (simulated)");
   app.kycVerified = true;
   app.submittedAt = new Date().toISOString();
   app.consents = { terms: "Ticked on form", mitc: "Ticked on form", bureau: body.consents.bureau ? "Ticked on form" : "Not given", at: app.submittedAt };

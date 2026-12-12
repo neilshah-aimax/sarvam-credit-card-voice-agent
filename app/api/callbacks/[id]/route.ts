@@ -9,7 +9,8 @@ export const dynamic = "force-dynamic";
 export async function GET(_: NextRequest, { params }: { params: { id: string } }) {
   const cb = await db.getCallback(params.id);
   if (!cb) return NextResponse.json({ error: "Not found" }, { status: 404 });
-  return NextResponse.json({ callback: { id: cb.id, topic: cb.topic, language: cb.language, dueAt: cb.dueAt, status: cb.status } });
+  const customer = await db.getCustomer(cb.customerId);
+  return NextResponse.json({ callback: { id: cb.id, topic: cb.topic, language: customer?.language ?? cb.language, dueAt: cb.dueAt, status: cb.status } });
 }
 
 // Staff actions from the callbacks page: send the reminder now, or cancel.

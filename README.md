@@ -145,6 +145,13 @@ lib/messaging.ts             SMS (simulated) and email
 middleware.ts                Optional staff passcode
 ```
 
+## After the call: tracking and reminders
+
+- **Tracked links:** every link (in SMS, email or the chat) is a short link (`/l/<id>`) that records when it is opened, then forwards. The application and payment pages also record page views, form starts, the DigiLocker check, submission, payment method and payment.
+- **Acquisition funnel** (CRM): Lead → Engaged → Interested → Application started → opened → submitted → Identity verified → Payment link sent → opened → Paid. Each stage counts what customers actually did, and clicking a stage lists the customers there now.
+- **Reminders** (`lib/nudges.ts`, Follow-ups page): for unopened links, half-filled applications, pending identity checks and unpaid fees. At 2 h, 24 h and 72 h after the last progress; 9 AM to 8 PM only; one per customer per 12 h; three per item; within 7 days; in the customer's language; opt-out link in every message; service content only (no offers). After the last one, an assisted callback is booked if the customer agreed to be contacted. `NUDGE_TIME_SCALE=60` makes hours into minutes for demos.
+- **Language:** the customer's preferred language is the one chosen at the start of the call; it changes only if they explicitly ask (logged with time). All messages, reminders and callbacks use it.
+
 ## Voice quality details
 
 - **Numbers and abbreviations** (`lib/speech.ts`): amounts become Indian-system words ("₹1,50,000" → "one lakh fifty thousand rupees"; in Hindi, Marathi and Gujarati "1 लाख 50 हज़ार"), so no number is read digit by digit. Phone numbers, PIN codes and reference numbers are read digit by digit in groups. Only a fixed list of abbreviations (GST, EMI, UPI, OTP, KYC…) is spelled out; PAN, PIN, CIBIL and ordinary words are left alone.

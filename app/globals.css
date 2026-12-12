@@ -265,3 +265,9 @@ table.crm a { color: var(--accent); text-decoration: none; }
 .lc-open { margin-left: auto; color: var(--accent); font-weight: 700; white-space: nowrap; }
 .keyfacts { max-width: 820px; display: flex; flex-direction: column; gap: 16px; }
 .flagnote { font-size: 11px; color: #9a3412; background: #fff7ed; border-radius: 6px; padding: 1px 6px; }
+.journey { margin: 0; padding-left: 16px; } .journey li { margin: 1px 0; } .journey li.rem b { color: #9a3412; }
+.frow.link { text-decoration: none; color: inherit; grid-template-columns: 210px 1fr 40px 110px; border-radius: 8px; padding: 2px 4px; }
+.frow.link:hover, .frow.sel { background: #eef2ff; }
+.fhere { font-size: 12px; color: var(--accent); white-space: nowrap; }
+.filterbar { background: #eef2ff; border-radius: 10px; padding: 8px 12px; margin: 0; }
+.filterbar a { margin-left: 10px; }

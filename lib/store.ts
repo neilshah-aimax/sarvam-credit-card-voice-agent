@@ -75,6 +75,8 @@ export type Call = {
   /** Set when this call is the customer's booked callback */
   callbackId?: string;
   identity?: Identity;
+  /** Explicit requests during the call to change the preferred language */
+  languageChanges?: { from: string; to: string; at: string }[];
 };
 
 export type Callback = {
@@ -140,10 +142,21 @@ export type Message = {
   to: string;
   body: string;
   link?: string;
-  kind: "application" | "payment" | "info" | "callback";
+  kind: "application" | "payment" | "info" | "callback" | "reminder";
   createdAt: string;
   delivered: "simulated" | "sent" | "failed";
+  /** Short link that records each open, then forwards to `link` */
+  trackedLink?: string;
+  clicks?: number;
+  firstClickAt?: string;
+  lastClickAt?: string;
+  /** What the link is for, so an open can be credited to the right application or payment */
+  ref?: { type: "app" | "pay" | "card" | "cb"; id: string };
+  language?: string;
 };
+
+/** One step in a customer's journey through an application or payment. */
+export type JourneyEvent = { step: string; at: string; detail?: string };
 
 export type Application = {
   id: string;
@@ -157,6 +170,7 @@ export type Application = {
   submittedVia?: "call" | "form";
   kycVerified?: boolean;
   consents?: Record<string, string>;
+  journey?: JourneyEvent[];
   createdAt: string;
   updatedAt?: string;
   submittedAt?: string;
@@ -168,9 +182,20 @@ export type Payment = {
   amount: number;
   purpose: string;
   status: "pending" | "paid";
+  card?: string;
+  applicationId?: string;
+  journey?: JourneyEvent[];
   createdAt: string;
   paidAt?: string;
 };
+
+/** Add a journey step (first time only, unless `repeat`), newest last. */
+export function addJourney(entity: { journey?: JourneyEvent[] }, step: string, detail?: string, repeat = false) {
+  entity.journey = entity.journey ?? [];
+  if (!repeat && entity.journey.some((j) => j.step === step)) return false;
+  entity.journey.push({ step, at: new Date().toISOString(), detail });
+  return true;
+}
 
 type Kind = "cust" | "call" | "msg" | "app" | "pay" | "cb";
 
@@ -268,7 +293,8 @@ export const db = {
   saveCall: (c: Call) => put("call", c.id, c, Date.parse(c.startedAt)),
   listCalls: () => list<Call>("call"),
 
-  saveMessage: (m: Message) => put("msg", m.id, m),
+  saveMessage: (m: Message) => put("msg", m.id, m, Date.parse(m.createdAt)),
+  getMessage: (id: string) => get<Message>("msg", id),
   listMessages: () => list<Message>("msg"),
 
   getApplication: (id: string) => get<Application>("app", id),

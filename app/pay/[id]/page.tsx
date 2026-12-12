@@ -16,13 +16,14 @@ export default function Pay({ params }: { params: { id: string } }) {
       if (!r.ok) return setError(d.error);
       setPay(d.payment);
       setName(d.name);
+      void fetch("/api/track", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ type: "pay", id: params.id, step: "page_viewed" }) });
     });
   }, [params.id]);
 
   const confirm = async () => {
     setBusy(true);
     await new Promise((r) => setTimeout(r, 1200));
-    const r = await fetch(`/api/pay/${params.id}`, { method: "POST" });
+    const r = await fetch(`/api/pay/${params.id}?method=${method}`, { method: "POST" });
     const d = await r.json();
     setBusy(false);
     if (!r.ok) return setError(d.error);
@@ -50,7 +51,10 @@ export default function Pay({ params }: { params: { id: string } }) {
               <>
                 <div className="methods">
                   {(["upi", "card", "netbanking"] as const).map((m) => (
-                    <button key={m} className={`lang ${method === m ? "on" : ""}`} onClick={() => setMethod(m)}>
+                    <button key={m} className={`lang ${method === m ? "on" : ""}`} onClick={() => {
+                      setMethod(m);
+                      void fetch("/api/track", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ type: "pay", id: params.id, step: "method_selected", detail: m }) });
+                    }}>
                       {m === "upi" ? "UPI" : m === "card" ? "Debit card" : "Net banking"}
                     </button>
                   ))}

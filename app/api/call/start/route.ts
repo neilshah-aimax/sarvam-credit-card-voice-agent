@@ -37,6 +37,8 @@ export async function POST(req: NextRequest) {
       await db.linkVisitor(visitorId, customer.id);
     }
     customer.ip = ip ?? customer.ip;
+    // The language explicitly chosen at the start of the call is the customer's preferred language.
+    // Mixing languages during the call doesn't change it; an explicit request does (set_preferred_language).
     customer.language = lang;
 
     const greeting = usableCallback

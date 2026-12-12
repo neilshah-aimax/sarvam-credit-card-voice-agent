@@ -5,7 +5,7 @@
 
 import { sendMessage } from "./messaging.ts";
 import { db, type Callback } from "./store.ts";
-import { CONTACT } from "./greetings.ts";
+import { render } from "./templates.ts";
 
 export const CALL_HOURS = { start: 9, end: 20 }; // 9 AM to 8 PM India time
 
@@ -56,11 +56,12 @@ export async function remind(cb: Callback, baseUrl: string) {
   const customer = await db.getCustomer(cb.customerId);
   const link = `${baseUrl}/talk?callback=${cb.id}`;
   const name = customer?.name ?? "Customer";
-  const body = cb.specialist
-    ? `Aakash Bank: Dear ${name}, this is your requested callback about ${cb.topic}. A card specialist will call you shortly. You can also continue with Riya now: ${link} . Help: ${CONTACT.phone}.`
-    : `Aakash Bank: Dear ${name}, it's time for your callback about ${cb.topic}. Tap to continue with Riya, who has your details ready: ${link} . Help: ${CONTACT.phone}.`;
-  if (customer?.mobile) await sendMessage({ customerId: cb.customerId, channel: "sms", to: customer.mobile, kind: "callback", link, body });
-  if (customer?.email) await sendMessage({ customerId: cb.customerId, channel: "email", to: customer.email, kind: "callback", link, body });
+  // In the customer's preferred language (chosen at the start of their last call, or on request).
+  const lang = customer?.language ?? cb.language;
+  const body = render(cb.specialist ? "callback_due_specialist" : "callback_due", lang, { name, topic: cb.topic });
+  const common = { customerId: cb.customerId, kind: "callback" as const, link, body, ref: { type: "cb" as const, id: cb.id }, language: lang };
+  if (customer?.mobile) await sendMessage({ ...common, channel: "sms", to: customer.mobile });
+  if (customer?.email) await sendMessage({ ...common, channel: "email", to: customer.email });
   cb.status = "reminder_sent";
   cb.reminderSentAt = new Date().toISOString();
   await db.saveCallback(cb);

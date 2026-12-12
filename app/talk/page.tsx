@@ -159,6 +159,19 @@ export default function Talk() {
       prefLangRef.current = l;
       curLangRef.current = l;
     }
+    // Returning on this browser and no language in the link: start in the language they chose last time.
+    if (!l && !q.get("callback"))
+      fetch(`/api/call/prefs?visitorId=${encodeURIComponent(visitorId())}`)
+        .then((r) => r.json())
+        .then((d) => {
+          const pl = d?.language as LangCode | null;
+          if (pl && LANGUAGES.some((x) => x.code === pl) && statusRef.current === "idle") {
+            setLang(pl);
+            prefLangRef.current = pl;
+            curLangRef.current = pl;
+          }
+        })
+        .catch(() => {});
     const c = q.get("card");
     if (c && CARDS.some((x) => x.id === c)) setInterestCard(c);
     const cb = q.get("callback");

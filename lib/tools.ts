@@ -6,7 +6,8 @@ import { CARDS, type Card } from "./knowledge.ts";
 import { search } from "./retrieval.ts";
 import { event } from "./compliance.ts";
 import { sendMessage } from "./messaging.ts";
-import { advanceStage, db, mergeCustomers, newId, type Call, type Customer } from "./store.ts";
+import { render, type TemplateKind } from "./templates.ts";
+import { addJourney, advanceStage, db, mergeCustomers, newId, type Application, type Call, type Customer, type Message, type Payment } from "./store.ts";
 import { CONTACT } from "./greetings.ts";
 import { formatIndia, parseIndiaLocal, validateCallbackTime } from "./callbacks.ts";
 import { confirmIdentity, firstName, nameProblem, sameName } from "./identity.ts";
@@ -42,6 +43,14 @@ const channelProp = {
 };
 
 export const TOOL_SPECS = [
+  {
+    type: "function" as const,
+    function: {
+      name: "set_preferred_language",
+      description: "Only when the customer EXPLICITLY asks to switch language (for example 'please speak in English'). Saves it as their preferred language for this call, messages and future calls. Do not call it just because they mix languages.",
+      parameters: { type: "object", properties: { language: { type: "string", enum: ["en-IN", "hi-IN", "mr-IN", "gu-IN"] } }, required: ["language"] },
+    },
+  },
   {
     type: "function" as const,
     function: {
@@ -97,6 +106,7 @@ export const TOOL_SPECS = [
           mobile: { type: "string", description: "10-digit Indian mobile" },
           email: { type: "string" },
           consent: { type: "boolean", description: "True only if the customer explicitly agreed to share contact details and be contacted" },
+          stop_reminders: { type: "boolean", description: "True if the customer asks not to receive reminder messages or calls" },
           employment: { type: "string" },
           income_range: { type: "string" },
           spend_categories: { type: "string", description: "Comma separated" },
@@ -281,6 +291,25 @@ function contactFor(customer: Customer, channel: string | undefined): { channel:
   return { channel: "chat", to: "this conversation" }; // no consented contact: share it in the chat
 }
 
+/**
+ * Send a link to the customer in their preferred language: by SMS or email when they have consented
+ * contact details, and always as a card in this chat. Each copy gets its own tracked link, so we can see
+ * which one was opened. Returns the link for the chat card.
+ */
+async function deliver(
+  ctx: ToolContext,
+  o: { kind: Message["kind"]; template: TemplateKind; vars: Record<string, string | number | undefined>; link: string; ref: NonNullable<Message["ref"]>; channel?: string },
+) {
+  const c = ctx.customer;
+  const lang = c.language;
+  const contact = contactFor(c, o.channel);
+  const body = render(o.template, lang, { name: c.name ?? "Customer", ...o.vars });
+  let primary: Message | null = null;
+  if (contact.channel !== "chat") primary = await sendMessage({ customerId: c.id, channel: contact.channel, to: contact.to, kind: o.kind, link: o.link, body, ref: o.ref, language: lang });
+  const chat = await sendMessage({ customerId: c.id, channel: "chat", to: "this conversation", kind: o.kind, link: o.link, body, ref: o.ref, language: lang });
+  return { chatLink: chat.trackedLink ?? o.link, channel: contact.channel, to: contact.to, primary };
+}
+
 /** Save a consented mobile number, handling a number that already belongs to another customer. */
 async function attachMobile(mobile: string, ctx: ToolContext): Promise<{ conflict?: string }> {
   const { call } = ctx;
@@ -327,6 +356,20 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
   }
   const { customer, call, events } = ctx;
   call.toolLog.push(`${name}(${rawArgs.slice(0, 200)})`);
+
+  if (name === "set_preferred_language") {
+    const to = String(args.language ?? "");
+    if (!["en-IN", "hi-IN", "mr-IN", "gu-IN"].includes(to)) return JSON.stringify({ ok: false, error: "Unsupported language." });
+    const from = customer.language;
+    if (from !== to) {
+      customer.language = to;
+      call.languageChanges = [...(call.languageChanges ?? []), { from, to, at: new Date().toISOString() }];
+      call.toolLog.push(`preferred_language(${from} -> ${to}, on request)`);
+    }
+    events.push({ kind: "profile", fields: { language: to } });
+    const label = { "en-IN": "English", "hi-IN": "Hindi", "mr-IN": "Marathi", "gu-IN": "Gujarati" }[to];
+    return JSON.stringify({ ok: true, note: `Confirm briefly in ${label}: you'll continue in ${label} and have noted it as their preferred language for messages and future calls.` });
+  }
 
   if (name === "confirm_identity") {
     const { result, customer: next } = await confirmIdentity(args as Record<string, never>, call, customer);
@@ -388,6 +431,10 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
     }
     if (str("email")) customer.email = saved.email = str("email")!;
     if (args.consent === true) customer.profile.contact_consent = saved.contact_consent = new Date().toISOString();
+    if (args.stop_reminders === true) {
+      customer.profile.reminders_opt_out = saved.reminders_opt_out = new Date().toISOString();
+      customer.flags = Array.from(new Set([...(customer.flags ?? []), "Opted out of reminders (on a call)"]));
+    }
     if (Object.keys(saved).length) customer.stage = advanceStage(customer.stage, "engaged");
     events.push({ kind: "profile", fields: saved });
     return JSON.stringify({ ok: true, saved });
@@ -519,20 +566,12 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
       fees_and_terms: "Fees and key terms stated on the call; full MITC sent by SMS",
       at: now,
     };
-    await db.saveApplication(app);
     call.compliance.push(event("explicit_consent_card", "info", "Customer gave an explicit, recorded yes after the details and fees were read back.", "Application submitted on the call."));
-    const link = `${ctx.baseUrl}/apply/${app.id}`;
-    const contact = contactFor(customer, "sms");
-    if (contact) {
-      await sendMessage({
-        customerId: customer.id,
-        channel: contact.channel,
-        to: contact.to,
-        kind: "application",
-        link,
-        body: `Aakash Bank: Dear ${app.fields.name || "Customer"}, your ${card.name} application ${app.id} was submitted on your call with Riya. Please complete identity verification (DigiLocker) and read the key terms (MITC) here: ${link} . Approval is subject to the bank's checks. Help: ${CONTACT.phone}.`,
-      });
-    }
+    addJourney(app, "submitted", "on the call");
+    const sent = await deliver(ctx, { kind: "application", template: "application_submitted", vars: { card: card.name, id: app.id }, link: `${ctx.baseUrl}/apply/${app.id}`, ref: { type: "app", id: app.id } });
+    addJourney(app, "link_sent", "for DigiLocker verification");
+    await db.saveApplication(app);
+    events.push({ kind: "application", id: app.id, card: card.name, link: sent.chatLink, channel: sent.channel, to: sent.to });
     customer.stage = advanceStage(customer.stage, "application_submitted");
     events.push({ kind: "live_application", id: app.id, card: card.name, status: "submitted", changed: [] });
     return JSON.stringify({
@@ -553,9 +592,7 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
       call.compliance.push(event("fee_disclosure", "prevented", "Application attempted before fees were stated.", "Blocked; Riya states joining fee, annual fee and interest first."));
       return JSON.stringify({ ok: false, error: `State the fees first: joining fee Rs ${card.joiningFee} + GST, annual fee Rs ${card.annualFee} + GST (${card.feeWaiver}), and that interest of 3.6% a month applies only if the bill isn't paid in full. Then confirm the customer still wants to apply.` });
     }
-    const contact = contactFor(customer, args.channel as string | undefined);
-    if (!contact) return NEED_CONTACT;
-    const app = {
+    const app: Application = {
       id: newId("APP"),
       customerId: customer.id,
       callId: call.id,
@@ -569,48 +606,37 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
         income_range: customer.profile.income_range ?? "",
         language: call.language,
       },
-      status: "sent" as const,
+      status: "sent",
       createdAt: new Date().toISOString(),
     };
+    const sent = await deliver(ctx, { kind: "application", template: "application_link", vars: { card: card.name }, link: `${ctx.baseUrl}/apply/${app.id}`, ref: { type: "app", id: app.id }, channel: args.channel as string | undefined });
+    addJourney(app, "link_sent", sent.channel === "chat" ? "in chat" : `by ${sent.channel} and in chat`);
     await db.saveApplication(app);
     call.applicationId = app.id;
-    const link = `${ctx.baseUrl}/apply/${app.id}`;
-    await sendMessage({
-      customerId: customer.id,
-      channel: contact.channel,
-      to: contact.to,
-      kind: "application",
-      link,
-      body: `Aakash Bank: Dear ${customer.name ?? "Customer"}, your ${card.name} application is pre-filled from your call with Riya. Complete it securely here: ${link} . Fees: joining Rs ${card.joiningFee} + GST, annual Rs ${card.annualFee} + GST. We never ask for OTP or PIN on calls. Help: ${CONTACT.phone}.`,
-    });
     customer.stage = advanceStage(customer.stage, "application_sent");
     customer.profile.interested_card = card.name;
-    events.push({ kind: "application", id: app.id, card: card.name, link, channel: contact.channel, to: contact.to });
-    return JSON.stringify({ ok: true, application_id: app.id, sent_to: contact.channel, note: "Tell the customer the secure link has been sent and the form is pre-filled; documents and identity checks are completed only in the form." });
+    events.push({ kind: "application", id: app.id, card: card.name, link: sent.chatLink, channel: sent.channel, to: sent.to });
+    return JSON.stringify({ ok: true, application_id: app.id, shared: sent.channel === "chat" ? "in this chat" : `by ${sent.channel} and in this chat`, note: "Tell the customer where the link is (in this chat, and by SMS if sent). The form is pre-filled; identity checks happen only on that secure page." });
   }
 
   if (name === "send_payment_link") {
     const card = findCard(String(args.card ?? "")) ?? findCard(customer.profile.interested_card);
     if (!card) return JSON.stringify({ ok: false, error: "Unknown card." });
-    const contact = contactFor(customer, args.channel as string | undefined);
-    if (!contact) return NEED_CONTACT;
     const secured = card.minCreditScore === null;
+    // Fees are collected only for an application the customer has submitted (the fixed deposit for the
+    // secured card can be funded once the application exists).
+    const myApps = (await db.listApplications()).filter((a) => a.customerId === customer.id);
+    if (!myApps.some((a) => a.status === "submitted" || (secured && a.card === card.name)))
+      return JSON.stringify({ ok: false, error: "A payment link can be sent only after the application is submitted. Offer to complete the application first (live on this call or by link)." });
     const amount = secured ? 10000 : Math.round(card.joiningFee * 1.18);
     const purpose = secured ? `Fixed deposit for ${card.name}` : `Joining fee for ${card.name} (incl. 18% GST)`;
     if (!secured && card.joiningFee === 0) return JSON.stringify({ ok: false, error: "This card has no joining fee, so no payment is needed." });
-    const pay = { id: newId("PAY"), customerId: customer.id, amount, purpose, status: "pending" as const, createdAt: new Date().toISOString() };
+    const pay: Payment = { id: newId("PAY"), customerId: customer.id, amount, purpose, card: card.name, applicationId: call.applicationId, status: "pending", createdAt: new Date().toISOString() };
+    const sent = await deliver(ctx, { kind: "payment", template: "payment_link", vars: { amount: `Rs ${amount.toLocaleString("en-IN")}`, purpose }, link: `${ctx.baseUrl}/pay/${pay.id}`, ref: { type: "pay", id: pay.id }, channel: args.channel as string | undefined });
+    addJourney(pay, "link_sent", sent.channel === "chat" ? "in chat" : `by ${sent.channel} and in chat`);
     await db.savePayment(pay);
-    const link = `${ctx.baseUrl}/pay/${pay.id}`;
-    await sendMessage({
-      customerId: customer.id,
-      channel: contact.channel,
-      to: contact.to,
-      kind: "payment",
-      link,
-      body: `Aakash Bank: Pay Rs ${amount.toLocaleString("en-IN")} (${purpose}) securely here: ${link} . Aakash Bank will never ask for your OTP or PIN on a call.`,
-    });
-    events.push({ kind: "payment", id: pay.id, amount, link, channel: contact.channel, to: contact.to });
-    return JSON.stringify({ ok: true, amount, purpose, sent_to: contact.channel });
+    events.push({ kind: "payment", id: pay.id, amount, link: sent.chatLink, channel: sent.channel, to: sent.to });
+    return JSON.stringify({ ok: true, amount, purpose, shared: sent.channel === "chat" ? "in this chat" : `by ${sent.channel} and in this chat` });
   }
 
   if (name === "schedule_callback") {
@@ -643,7 +669,10 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
       channel: contact.channel,
       to: contact.to,
       kind: "callback",
-      body: `Aakash Bank: Your callback about ${topic} is booked for ${label}. We'll message you then. To change it, call ${CONTACT.phone} (${CONTACT.hours}).`,
+      body: render("callback_booked", customer.language, { topic, when: label }),
+      baseUrl: ctx.baseUrl,
+      ref: { type: "cb", id: cb.id },
+      language: customer.language,
     });
     customer.stage = advanceStage(customer.stage, "callback");
     events.push({ kind: "callback", time: label });
@@ -653,17 +682,15 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
   if (name === "send_info") {
     const card = findCard(String(args.card ?? "")) ?? findCard(customer.profile.interested_card);
     if (!card) return JSON.stringify({ ok: false, error: "Unknown card." });
-    const contact = contactFor(customer, args.channel as string | undefined);
-    if (!contact) return NEED_CONTACT;
-    await sendMessage({
-      customerId: customer.id,
-      channel: contact.channel,
-      to: contact.to,
+    const sent = await deliver(ctx, {
       kind: "info",
+      template: "card_info",
+      vars: { card: card.name, tagline: card.tagline, jf: `Rs ${card.joiningFee}`, af: `Rs ${card.annualFee}`, waiver: card.feeWaiver },
       link: `${ctx.baseUrl}/cards/${card.id}`,
-      body: `Aakash Bank: ${card.name} - ${card.tagline}. Joining fee Rs ${card.joiningFee} + GST, annual fee Rs ${card.annualFee} + GST (${card.feeWaiver}). Key facts: ${ctx.baseUrl}/cards/${card.id} . Questions: ${CONTACT.phone}.`,
+      ref: { type: "card", id: card.id },
+      channel: args.channel as string | undefined,
     });
-    events.push({ kind: "info", card: card.name, channel: contact.channel, to: contact.to, link: `${ctx.baseUrl}/cards/${card.id}` });
+    events.push({ kind: "info", card: card.name, channel: sent.channel, to: sent.to, link: sent.chatLink });
     return JSON.stringify({ ok: true });
   }
 

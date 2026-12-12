@@ -1,6 +1,6 @@
 import { storageMode } from "@/lib/store";
 
-export type StaffSection = "console" | "monitor" | "crm" | "calls" | "analytics" | "callbacks" | "inbox";
+export type StaffSection = "console" | "monitor" | "crm" | "calls" | "analytics" | "followups" | "callbacks" | "inbox";
 
 // Each staff page is one of the systems Riya is connected to on a call.
 export const SYSTEMS: { id: StaffSection; href: string; label: string; what: string }[] = [
@@ -9,6 +9,7 @@ export const SYSTEMS: { id: StaffSection; href: string; label: string; what: str
   { id: "crm", href: "/crm", label: "CRM database", what: "Customer records and the sales funnel. Riya reads and writes it on every call" },
   { id: "calls", href: "/calls", label: "Call records", what: "Recordings as transcripts, with post-call analysis" },
   { id: "analytics", href: "/analytics", label: "Analytics", what: "Customer scores, conversion, response times and compliance trends" },
+  { id: "followups", href: "/followups", label: "Follow-ups and reminders", what: "Links sent, whether they were opened, where each customer stopped, and the reminders going out" },
   { id: "callbacks", href: "/callbacks", label: "Callback scheduler", what: "Callbacks Riya booked, and their reminders" },
   { id: "inbox", href: "/inbox", label: "Messaging gateway", what: "SMS and email Riya sent: application, payment and callback links" },
 ];

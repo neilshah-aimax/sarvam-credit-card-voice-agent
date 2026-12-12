@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { dispatchDueCallbacks } from "@/lib/callbacks";
+import { runDueReminders } from "@/lib/nudges";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -10,6 +11,8 @@ export async function GET(req: NextRequest) {
   const secret = process.env.CRON_SECRET;
   if (secret && req.headers.get("authorization") !== `Bearer ${secret}`) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
   const proto = req.headers.get("x-forwarded-proto") ?? "https";
-  const sent = await dispatchDueCallbacks(`${proto}://${req.headers.get("host")}`);
-  return NextResponse.json({ ok: true, reminded: sent });
+  const base = `${proto}://${req.headers.get("host")}`;
+  const sent = await dispatchDueCallbacks(base);
+  const reminders = await runDueReminders(base);
+  return NextResponse.json({ ok: true, reminded: sent, reminders });
 }

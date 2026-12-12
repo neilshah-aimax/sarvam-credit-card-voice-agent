@@ -1,18 +1,26 @@
 import { runMigrations } from "@/lib/migrations";
-import { db, STAGES, STAGE_RANK, type Stage } from "@/lib/store";
+import { db } from "@/lib/store";
+import { FUNNEL, SIDE, funnelIndex, sideStatus, stepsDone } from "@/lib/funnel";
 import { StaffNav, Score, fmtDate, LANG_LABEL, maskMobile } from "@/components/StaffNav";
 
 export const dynamic = "force-dynamic";
 
-export default async function CRM() {
+export default async function CRM({ searchParams }: { searchParams: { step?: string } }) {
   await runMigrations().catch(() => {});
-  const [customers, calls, apps, pays] = await Promise.all([db.listCustomers(), db.listCalls(), db.listApplications(), db.listPayments()]);
-  const count = (s: Stage) => customers.filter((c) => c.stage === s).length;
-  // Funnel: each stage counts customers who reached it or went further.
-  // Callback is a side branch (an interested customer who asked to talk later), so it is shown separately.
-  const order: Stage[] = ["new", "engaged", "interested", "application_sent", "application_submitted", "converted"];
-  const reached = (s: Stage) => customers.filter((c) => c.stage !== "not_interested" && (c.stage === "callback" ? STAGE_RANK.interested : STAGE_RANK[c.stage]) >= STAGE_RANK[s]).length;
-  const top = Math.max(1, customers.filter((c) => c.stage !== "not_interested").length);
+  const [all, calls, apps, pays] = await Promise.all([db.listCustomers(), db.listCalls(), db.listApplications(), db.listPayments()]);
+  const idx = new Map(all.map((c) => [c.id, funnelIndex(c, apps, pays)]));
+  const side = new Map(all.map((c) => [c.id, sideStatus(c)]));
+  const done = new Map(all.map((c) => [c.id, stepsDone(c, apps, pays)]));
+  const reached = (i: number) => all.filter((c) => done.get(c.id)!.has(i)).length;
+  const here = (i: number) => all.filter((c) => idx.get(c.id) === i).length;
+  const sideCount = (k: string) => all.filter((c) => side.get(c.id)!.includes(k)).length;
+  const top = Math.max(1, all.length);
+
+  // Clicking a stage shows only the customers who are at that stage now.
+  const step = searchParams.step;
+  const fi = FUNNEL.findIndex((f) => f.key === step);
+  const customers = fi >= 0 ? all.filter((c) => idx.get(c.id) === fi) : SIDE.some((x) => x.key === step) ? all.filter((c) => side.get(c.id)!.includes(step!)) : all;
+  const filterLabel = fi >= 0 ? FUNNEL[fi].label : SIDE.find((x) => x.key === step)?.label;
   const analysed = calls.filter((c) => c.analytics);
   const avg = (xs: number[]) => (xs.length ? Math.round(xs.reduce((a, b) => a + b, 0) / xs.length) : undefined);
 
@@ -22,37 +30,40 @@ export default async function CRM() {
       <main className="staff-main">
         <h1>CRM database · customers</h1>
         <div className="kpis">
-          <div><span>Customers</span><b>{customers.length}</b></div>
+          <div><span>Customers</span><b>{all.length}</b></div>
           <div><span>Calls</span><b>{calls.length}</b></div>
           <div><span>Avg sentiment</span><b>{avg(analysed.map((c) => c.analytics!.sentiment)) ?? "–"}</b></div>
           <div><span>Avg willingness</span><b>{avg(analysed.map((c) => c.analytics!.willingness)) ?? "–"}</b></div>
-          <div><span>Applications sent / submitted</span><b>{apps.length} / {apps.filter((a) => a.status === "submitted").length}</b></div>
-          <div><span>Fees paid</span><b>{pays.filter((p) => p.status === "paid").length}</b></div>
+          <div><span>Applications submitted</span><b>{apps.filter((a) => a.status === "submitted").length}</b></div>
+          <div><span>Converted (paid)</span><b>{pays.filter((p) => p.status === "paid").length}</b></div>
         </div>
 
         <section className="panel">
-          <h3>Sales funnel</h3>
+          <h3>Acquisition funnel</h3>
+          <p className="muted small">Bars show how many customers actually completed each stage. Click a stage to see the customers who are there now.</p>
           <div className="funnel">
-            {order.map((s) => (
-              <div key={s} className="frow">
-                <span className="flabel">{STAGES.find((x) => x.id === s)!.label}</span>
-                <span className="fbar"><i style={{ width: `${(reached(s) / top) * 100}%` }} /></span>
-                <b>{reached(s)}</b>
-              </div>
+            {FUNNEL.map((f, i) => (
+              <a key={f.key} href={`/crm?step=${f.key}`} className={`frow link ${step === f.key ? "sel" : ""}`} title={f.what}>
+                <span className="flabel">{i + 1}. {f.label}</span>
+                <span className="fbar"><i style={{ width: `${(reached(i) / top) * 100}%` }} /></span>
+                <b>{reached(i)}</b>
+                <span className="fhere">{here(i)} here now →</span>
+              </a>
             ))}
-            <div className="frow lost">
-              <span className="flabel">Callback scheduled</span>
-              <span className="fbar"><i style={{ width: `${(count("callback") / Math.max(1, customers.length)) * 100}%` }} /></span>
-              <b>{count("callback")}</b>
-            </div>
-            <div className="frow lost">
-              <span className="flabel">Not interested</span>
-              <span className="fbar"><i style={{ width: `${(count("not_interested") / Math.max(1, customers.length)) * 100}%` }} /></span>
-              <b>{count("not_interested")}</b>
-            </div>
+            {SIDE.map((x) => (
+              <a key={x.key} href={`/crm?step=${x.key}`} className={`frow lost link ${step === x.key ? "sel" : ""}`}>
+                <span className="flabel">{x.label}</span>
+                <span className="fbar"><i style={{ width: `${(sideCount(x.key) / top) * 100}%` }} /></span>
+                <b>{sideCount(x.key)}</b>
+                <span className="fhere">view →</span>
+              </a>
+            ))}
           </div>
-          <p className="muted small">The first six bars count customers who reached that stage or went further. Callback and not interested are current status.</p>
         </section>
+
+        {filterLabel && (
+          <p className="filterbar">Showing {customers.length} customer{customers.length === 1 ? "" : "s"} at: <b>{filterLabel}</b> <a href="/crm">Show all</a></p>
+        )}
 
         <section className="panel">
           <div className="table-wrap">
@@ -75,7 +86,7 @@ export default async function CRM() {
                     <td><Score value={c.avgWillingness} /></td>
                     <td className="clip">{c.latestCallSummary ?? <span className="muted">–</span>}</td>
                     <td className="clip">{c.accountSummary ?? <span className="muted">–</span>}</td>
-                    <td><span className={`stage st-${c.stage}`}>{STAGES.find((s) => s.id === c.stage)?.label}</span></td>
+                    <td><span className={`stage ${idx.get(c.id)! >= 9 ? "st-converted" : idx.get(c.id)! >= 5 ? "st-application_submitted" : ""}`}>{FUNNEL[idx.get(c.id)!].label}</span>{side.get(c.id)!.length ? <><br /><span className="muted small">{side.get(c.id)!.map((k) => SIDE.find((x) => x.key === k)!.label).join(", ")}</span></> : null}</td>
                     <td>{c.callIds.length}</td>
                     <td className="small">{fmtDate(c.updatedAt)}</td>
                   </tr>
