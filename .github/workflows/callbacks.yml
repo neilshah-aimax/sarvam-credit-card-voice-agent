@@ -10,4 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Send due callback reminders
-        run: curl -fsS -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" https://sarvam-credit-card-voice-agent.vercel.app/api/callbacks/dispatch
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" https://sarvam-credit-card-voice-agent.vercel.app/api/callbacks/dispatch
