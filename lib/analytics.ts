@@ -23,7 +23,7 @@ const clamp = (n: unknown, d: number) => {
 
 export async function analyseCall(call: Call, customer: Customer): Promise<{ analytics: CallAnalytics; accountSummary: string }> {
   const transcript = call.transcript.map((t) => `${t.role === "user" ? "Customer" : "Riya"}: ${t.content}`).join("\n").slice(-12000);
-  const prompt = `You are a sales QA analyst at a bank. Analyse this credit card sales call between Riya (AI assistant) and a customer. Respond ONLY with a JSON object, in English, with these keys:
+  const prompt = `You are a sales QA analyst at a bank. Analyse this credit card sales call between Riya (AI assistant) and a customer. Respond ONLY with a JSON object, in English, with these keys. ${customer.name ? `The customer's name on record is "${customer.name}": always write it with exactly this spelling, never a variant.` : ""}
 "summary": 2-3 sentence call summary,
 "sentiment": customer sentiment 0-100 (0 very negative, 50 neutral, 100 very positive),
 "willingness": customer's willingness to get a credit card 0-100,

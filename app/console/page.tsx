@@ -1,3 +1,4 @@
+import { runMigrations } from "@/lib/migrations";
 import { StaffNav, SYSTEMS } from "@/components/StaffNav";
 import { db, storageMode } from "@/lib/store";
 import { FAQ } from "@/lib/knowledge";
@@ -22,6 +23,7 @@ const STACK = [
 ];
 
 export default async function Console() {
+  await runMigrations().catch(() => {});
   const h = headers();
   await dispatchDueCallbacks(`${h.get("x-forwarded-proto") ?? "https"}://${h.get("host")}`).catch(() => []);
   const [customers, calls, msgs, cbs] = await Promise.all([db.listCustomers(), db.listCalls(), db.listMessages(), db.listCallbacks()]);

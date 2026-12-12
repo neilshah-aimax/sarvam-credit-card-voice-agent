@@ -279,6 +279,9 @@ export const db = {
   savePayment: (p: Payment) => put("pay", p.id, p, Date.parse(p.createdAt)),
   listPayments: () => list<Payment>("pay"),
 
+  getFlag: (key: string) => getJSON<string>(`flag:${key}`),
+  setFlag: (key: string, v: string) => setJSON(`flag:${key}`, v),
+
   getMetrics: async (callId: string) => (await getJSON<TurnMetrics[]>(`metrics:${callId}`)) ?? [],
   addMetrics: async (callId: string, m: TurnMetrics) => {
     const all = (await getJSON<TurnMetrics[]>(`metrics:${callId}`)) ?? [];

@@ -1,9 +1,11 @@
+import { runMigrations } from "@/lib/migrations";
 import { db, STAGES, STAGE_RANK, type Stage } from "@/lib/store";
 import { StaffNav, Score, fmtDate, LANG_LABEL, maskMobile } from "@/components/StaffNav";
 
 export const dynamic = "force-dynamic";
 
 export default async function CRM() {
+  await runMigrations().catch(() => {});
   const [customers, calls, apps, pays] = await Promise.all([db.listCustomers(), db.listCalls(), db.listApplications(), db.listPayments()]);
   const count = (s: Stage) => customers.filter((c) => c.stage === s).length;
   // Funnel: each stage counts customers who reached it or went further.

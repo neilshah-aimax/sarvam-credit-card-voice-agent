@@ -11,7 +11,8 @@ import { openingLine, partOfDay } from "../lib/greetings.ts";
 import { advanceStage } from "../lib/store.ts";
 import { toSpeech, indianWords } from "../lib/speech.ts";
 import { parseIndiaLocal, validateCallbackTime } from "../lib/callbacks.ts";
-import { confirmIdentity, identityContext, normCity, sameName } from "../lib/identity.ts";
+import { confirmIdentity, identityContext, normCity, sameName, nameProblem, firstName } from "../lib/identity.ts";
+import { runMigrations } from "../lib/migrations.ts";
 import { db, type Call, type Customer } from "../lib/store.ts";
 
 test("FAQ search finds fee, lounge, score and document answers", () => {
@@ -157,4 +158,19 @@ test("identity: verify before recalling, new row for a different person", async 
   assert.equal(r.customer.name, "Chetan");
   assert.equal(call.customerId, r.customer.id);
   assert.equal(call.identity!.status, "different_person");
+});
+
+test("names: English letters only, one spelling everywhere", async () => {
+  assert.equal(nameProblem("Neil"), null);
+  assert.equal(nameProblem("Neil Shah"), null);
+  assert.match(nameProblem("નીલ")!, /English letters/);
+  assert.equal(firstName("Neil Shah"), "Neil");
+
+  const now = new Date().toISOString();
+  await db.saveCustomer({ id: "CUS-SCRIPT", name: "નીલ", city: "Mumbai", visitorIds: [], language: "gu-IN", stage: "engaged", profile: {}, callIds: [], latestCallSummary: "Neel asked about cards.", accountSummary: "Neel is salaried.", createdAt: now, updatedAt: now });
+  await runMigrations();
+  const c = await db.getCustomer("CUS-SCRIPT");
+  assert.equal(c!.name, "Neil");
+  assert.equal(c!.latestCallSummary, "Neil asked about cards.");
+  assert.equal(c!.accountSummary, "Neil is salaried.");
 });

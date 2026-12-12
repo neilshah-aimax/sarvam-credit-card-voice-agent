@@ -1,3 +1,4 @@
+import { runMigrations } from "@/lib/migrations";
 import { NextRequest, NextResponse } from "next/server";
 import { callbackOpeningLine, openingLine, type LangCode } from "@/lib/greetings";
 import { dispatchDueCallbacks } from "@/lib/callbacks";
@@ -9,6 +10,7 @@ export const dynamic = "force-dynamic";
 const LANGS = new Set(["en-IN", "hi-IN", "mr-IN", "gu-IN"]);
 
 export async function POST(req: NextRequest) {
+  await runMigrations().catch(() => {});
   try {
     const body = (await req.json()) as { visitorId?: string; language?: string; hour?: number; interestCard?: string; callbackId?: string };
     const lang = (LANGS.has(body.language ?? "") ? body.language : "en-IN") as LangCode;

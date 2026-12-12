@@ -16,6 +16,15 @@ export function normCity(c?: string) {
 export function normName(n?: string) {
   return (n ?? "").toLowerCase().replace(/[^\p{L}\s]/gu, " ").replace(/\s+/g, " ").trim();
 }
+/** Names are stored in English letters, exactly as the customer spells them, so they read the same everywhere. */
+export function nameProblem(n?: string): string | null {
+  if (!n) return null;
+  if (/[^\p{Script=Latin}\s.'-]/u.test(n))
+    return "Save the name in English letters exactly as the customer spells it (for example 'Neil', not a version in another script). If you are not sure of the spelling, ask them to spell it.";
+  return null;
+}
+export const firstName = (n?: string) => (n ?? "").trim().split(/\s+/)[0] || undefined;
+
 /** True if two names plausibly belong to the same person ("Neil" vs "Neil Shah"). */
 export function sameName(a?: string, b?: string) {
   const x = normName(a);
@@ -73,6 +82,8 @@ export async function confirmIdentity(
   customer: Customer,
 ): Promise<{ result: Record<string, unknown>; customer: Customer }> {
   const id: Identity = call.identity ?? { matchedBy: "none", status: "new" };
+  const bad = nameProblem(args.stated_name);
+  if (bad) return { result: { ok: false, error: bad }, customer };
   if (id.status !== "unverified") return { result: { ok: true, status: id.status, note: "Nothing to verify." }, customer };
 
   if (args.confirms_record_name === true && (!args.stated_name || sameName(args.stated_name, id.recordName))) {

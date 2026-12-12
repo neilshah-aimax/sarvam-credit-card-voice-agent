@@ -9,7 +9,7 @@ import { sendMessage } from "./messaging.ts";
 import { advanceStage, db, mergeCustomers, newId, type Call, type Customer } from "./store.ts";
 import { CONTACT } from "./greetings.ts";
 import { formatIndia, parseIndiaLocal, validateCallbackTime } from "./callbacks.ts";
-import { confirmIdentity, sameName } from "./identity.ts";
+import { confirmIdentity, firstName, nameProblem, sameName } from "./identity.ts";
 
 export type ToolEvent =
   | { kind: "faq"; query: string; hits: string[] }
@@ -355,6 +355,7 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
     const str = (k: string) => (args[k] !== undefined && args[k] !== null && String(args[k]).trim() ? String(args[k]).trim() : undefined);
     // A stored name or city is never overwritten until the caller is verified (see IDENTITY).
     const guarded = call.identity?.status === "unverified" || call.identity?.status === "not_verified";
+    if (nameProblem(str("name"))) return JSON.stringify({ ok: false, error: nameProblem(str("name")) });
     if (str("name")) {
       if (guarded && customer.name && !sameName(customer.name, str("name"))) {
         if (call.identity?.status === "unverified")
@@ -437,6 +438,8 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
   if (name === "fill_application") {
     const app = call.applicationId ? await db.getApplication(call.applicationId) : null;
     if (!app || app.status !== "draft") return JSON.stringify({ ok: false, error: "No live application on this call. Call start_application first." });
+    const badName = nameProblem(args.name ? String(args.name) : undefined);
+    if (badName) return JSON.stringify({ ok: false, error: badName });
     for (const banned of Object.keys(args)) {
       if (/pan|aadhaar|aadhar|dob|birth|account|card_number|otp|cvv/i.test(banned)) {
         call.compliance.push(event("no_sensitive_data", "prevented", `Tried to put '${banned}' into the application on the call.`, "Blocked; identity details are verified by the customer through DigiLocker."));
@@ -478,7 +481,9 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
       else errors.push("PIN code must be 6 digits; ask them to repeat it.");
     }
     for (const k of ["name", "address_line", "city", "employment", "employer", "income_range"]) if (str(k)) set(k, str(k)!);
-    if (str("name")) customer.name = str("name");
+    // The application needs the full name as on PAN; Riya addresses the customer by first name.
+    if (str("name") && !customer.name) customer.name = firstName(str("name"));
+    if (str("name")) customer.profile.full_name = str("name")!;
     if (str("city")) customer.city = str("city");
     if (str("employment")) customer.profile.employment = str("employment")!;
     if (str("income_range")) customer.profile.income_range = str("income_range")!;
