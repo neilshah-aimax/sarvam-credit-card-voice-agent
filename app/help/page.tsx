@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { CARDS, FAQ, FAQ_CATEGORIES } from "@/lib/knowledge";
 import { CONTACT } from "@/lib/greetings";
 import { FaqSearch } from "./FaqSearch";
+import { CardTree } from "./CardTree";
 
 export const metadata: Metadata = { title: "Credit card help and FAQs | Aakash Bank" };
 
@@ -25,6 +26,8 @@ export default function Help() {
           Answers to common questions about Aakash Bank credit cards. Riya, our AI assistant, answers from this same page, so what she tells you on a
           call matches what you read here.
         </p>
+
+        <CardTree />
 
         <section className="panel">
           <h2>Fees at a glance</h2>

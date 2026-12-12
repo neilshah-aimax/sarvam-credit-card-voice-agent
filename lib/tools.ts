@@ -3,6 +3,7 @@
 // application enforce the compliance rules in code, not just in the prompt.
 
 import { CARDS, type Card } from "./knowledge.ts";
+import { qualifies, walkTree } from "./cardTree.ts";
 import { search } from "./retrieval.ts";
 import { event } from "./compliance.ts";
 import { sendMessage } from "./messaging.ts";
@@ -88,6 +89,7 @@ export const TOOL_SPECS = [
           employment: { type: "string", enum: ["salaried", "self-employed", "student", "other", "unknown"] },
           has_credit_history: { type: "boolean", description: "False ONLY if they said they never had a loan or credit card" },
           travels_often: { type: "boolean" },
+          fee_sensitive: { type: "boolean", description: "True if the customer worries about fees" },
         },
         required: ["spend_categories"],
       },
@@ -224,27 +226,17 @@ type RecommendArgs = {
   employment?: string;
   has_credit_history?: boolean;
   travels_often?: boolean;
+  fee_sensitive?: boolean;
 };
 
 export function recommendCards(args: RecommendArgs) {
-  const cats = (args.spend_categories ?? []).map((c) => c.toLowerCase());
+  // Follows the card decision tree (lib/cardTree.ts), the same one shown on the FAQ page.
+  const profile = { ...args, has_credit_history: args.has_credit_history };
+  const tree = walkTree(profile);
   const income = args.monthly_income_inr;
   const selfEmployed = args.employment === "self-employed";
   const noHistory = args.has_credit_history === false || args.employment === "student";
-
-  const eligible = (c: Card) => {
-    if (noHistory) return c.minCreditScore === null;
-    if (income === undefined) return c.minCreditScore === null || c.annualFee <= 500;
-    const annual = income * 12;
-    return selfEmployed ? annual >= c.minAnnualIncomeSelfEmployed : income >= c.minMonthlyIncomeSalaried;
-  };
-  const score = (c: Card) => {
-    let s = 0;
-    for (const cat of cats) for (const tag of c.bestFor) if (tag.includes(cat) || cat.includes(tag)) s += 2;
-    if (args.travels_often && c.bestFor.includes("travel")) s += 3;
-    if (income !== undefined && c.minMonthlyIncomeSalaried <= income) s += c.minMonthlyIncomeSalaried / 100000;
-    return s;
-  };
+  const eligible = (c: Card) => qualifies(c, profile);
   const notEligible = CARDS.filter((c) => !eligible(c)).map((c) => ({
     name: c.name,
     reason: noHistory
@@ -255,11 +247,9 @@ export function recommendCards(args: RecommendArgs) {
           ? `Needs ITR income of Rs ${c.minAnnualIncomeSelfEmployed.toLocaleString("en-IN")}+ a year`
           : `Needs net income of Rs ${c.minMonthlyIncomeSalaried.toLocaleString("en-IN")}+ a month`,
   }));
-  const ranked = CARDS.filter(eligible)
-    .map((c) => ({ c, s: score(c) }))
-    .sort((a, b) => b.s - a.s)
-    .slice(0, 2)
-    .map(({ c }) => ({
+  const ranked = [tree.primary, tree.alternative]
+    .filter((c): c is Card => !!c)
+    .map((c) => ({
       name: c.name,
       why_it_fits: c.tagline,
       joining_fee: `Rs ${c.joiningFee} + GST`,
@@ -273,8 +263,9 @@ export function recommendCards(args: RecommendArgs) {
     }));
   return {
     recommendations: ranked,
+    decision_path: tree.path,
     not_eligible: notEligible,
-    note: "Pitch only cards in recommendations, with their fees. Never pitch a not_eligible card. Never promise approval.",
+    note: "Lead with the first card, explaining why in plain words from decision_path; mention the second as an option. Always state the fees. Never pitch a not_eligible card. Never promise approval.",
   };
 }
 

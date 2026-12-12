@@ -19,6 +19,7 @@ import { funnelIndex, stepsDone } from "../lib/funnel.ts";
 import { pendingItems, sendReminder } from "../lib/nudges.ts";
 import { decide, parseIncome, runDecision, acceptOffer, activateCard } from "../lib/underwriting.ts";
 import { CARDS } from "../lib/knowledge.ts";
+import { walkTree } from "../lib/cardTree.ts";
 import { db, type Call, type Customer } from "../lib/store.ts";
 
 test("FAQ search finds fee, lounge, score and document answers", () => {
@@ -265,4 +266,21 @@ test("credit decision: rules, reasons, counter-offer with consent, activation", 
   const activated = await activateCard(accepted);
   assert.equal(activated.issue!.status, "active");
   assert.equal((await db.getCustomer(cust.id))!.stage, "converted");
+});
+
+test("card decision tree picks the right card and explains why", () => {
+  const name = (p: Parameters<typeof walkTree>[0]) => walkTree(p).primary.id;
+  assert.equal(name({ has_credit_history: false }), "starter-secured");
+  assert.equal(name({ employment: "student" }), "starter-secured");
+  assert.equal(name({ spend_categories: ["travel"] }), "starter-secured"); // income not shared
+  assert.equal(name({ spend_categories: ["travel"], monthly_income_inr: 100000, travels_often: true }), "travel-plus");
+  assert.equal(name({ spend_categories: ["travel"], monthly_income_inr: 300000, travels_often: true }), "premium-signature");
+  assert.equal(name({ spend_categories: ["travel"], monthly_income_inr: 50000 }), "everyday-cashback");
+  assert.equal(name({ spend_categories: ["fuel"], monthly_income_inr: 22000 }), "fuel-saver");
+  assert.equal(name({ spend_categories: ["online shopping", "food delivery"], monthly_income_inr: 60000 }), "everyday-cashback");
+  assert.equal(name({ spend_categories: ["groceries"], monthly_income_inr: 15000 }), "starter-secured");
+  assert.equal(name({ spend_categories: ["online shopping"], monthly_income_inr: 50000, employment: "self-employed" }), "everyday-cashback"); // 6 lakh ITR >= 4 lakh
+  const t = walkTree({ spend_categories: ["travel"], monthly_income_inr: 100000, travels_often: true, fee_sensitive: true });
+  assert.equal(t.primary.id, "everyday-cashback"); // lower fee leads when fees worry them
+  assert.ok(t.path.length >= 2);
 });
