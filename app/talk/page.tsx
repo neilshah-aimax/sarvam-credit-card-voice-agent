@@ -25,9 +25,20 @@ const APP_FIELDS: { key: string; label: string; required: boolean }[] = [
   { key: "employer", label: "Employer / business", required: false },
   { key: "income_range", label: "Monthly income", required: true },
 ];
+/** Links Riya shares appear right in the conversation as cards the customer can open. */
+function linkTurns(events: ToolEvent[]): Turn[] {
+  const out: Turn[] = [];
+  for (const e of events) {
+    if (e.kind === "application") out.push({ role: "link", content: "Your pre-filled application form", url: e.link, note: e.channel === "chat" ? "Shared in this chat" : `Also sent by ${e.channel.toUpperCase()}` });
+    if (e.kind === "payment") out.push({ role: "link", content: `Secure payment link · ₹${e.amount.toLocaleString("en-IN")}`, url: e.link, note: e.channel === "chat" ? "Shared in this chat" : `Also sent by ${e.channel.toUpperCase()}` });
+    if (e.kind === "info" && e.link) out.push({ role: "link", content: `${e.card}: key facts and fees`, url: e.link, note: e.channel === "chat" ? "Shared in this chat" : `Also sent by ${e.channel.toUpperCase()}` });
+    if (e.kind === "live_application" && e.status === "submitted") out.push({ role: "link", content: `Your submitted application ${e.id}`, url: `/apply/${e.id}`, note: "Complete the DigiLocker identity check here" });
+  }
+  return out;
+}
 const maskMobile = (m: string) => m.replace(/^(\d{2})\d{5}(\d{3})$/, "$1•••••$2");
 
-type Turn = { role: "user" | "assistant"; content: string };
+type Turn = { role: "user" | "assistant" | "link"; content: string; url?: string; note?: string };
 type Status = "idle" | "loading" | "listening" | "thinking" | "speaking" | "ended" | "error";
 type VadInstance = { start: () => void; pause: () => void; destroy: () => void };
 type VadModule = { MicVAD: { new: (o: Record<string, unknown>) => Promise<VadInstance> }; utils: { encodeWAV: (s: Float32Array) => ArrayBuffer } };
@@ -273,7 +284,7 @@ export default function Talk() {
       if (e.kind === "application") add.push({ key: `app-${e.id}`, title: "Application link sent", detail: `By ${e.channel.toUpperCase()}`, link: e.link, linkText: "Open application" });
       if (e.kind === "payment") add.push({ key: `pay-${e.id}`, title: `Payment link for ₹${e.amount.toLocaleString("en-IN")}`, detail: `By ${e.channel.toUpperCase()}`, link: e.link, linkText: "Pay securely" });
       if (e.kind === "callback") add.push({ key: `cb-${e.time}`, title: "Callback booked", detail: e.time });
-      if (e.kind === "info") add.push({ key: `info-${e.card}`, title: "Card details sent", detail: e.card });
+      if (e.kind === "info") add.push({ key: `info-${e.card}`, title: "Card details", detail: e.card, link: e.link, linkText: "Key facts" });
       if (e.kind === "live_application" && e.status === "submitted") add.push({ key: `sub-${e.id}`, title: "Application submitted", detail: `Reference ${e.id}`, link: `/apply/${e.id}`, linkText: "View" });
     }
     if (add.length) setFollowUps((f) => [...f.filter((x) => !add.some((a) => a.key === x.key)), ...add]);
@@ -304,7 +315,7 @@ export default function Talk() {
             copy[i] = { role: "user", content: data.userText ?? copy[i].content };
             break;
           }
-        return [...copy, { role: "assistant", content: data.reply }];
+        return [...copy, { role: "assistant", content: data.reply }, ...linkTurns((data.events ?? []) as ToolEvent[])];
       });
       if (data.events?.length) addFollowUps(data.events);
       if ((data.newCompliance as ComplianceEvent[] | undefined)?.some((e) => e.rule === "no_sensitive_data" && /Customer started sharing/.test(e.detail))) {
@@ -445,6 +456,7 @@ export default function Talk() {
         setTurns((ts) => {
           const copy = [...ts];
           if (merged) {
+            while (copy[copy.length - 1]?.role === "link") copy.pop();
             if (copy[copy.length - 1]?.role === "assistant" && copy[copy.length - 2]?.role === "user") copy.splice(copy.length - 2, 2);
             else if (copy[copy.length - 1]?.role === "user") copy.pop();
           }
@@ -540,12 +552,23 @@ export default function Talk() {
 
           <div className="transcript" ref={scrollRef}>
             {turns.length === 0 && <p className="muted">The conversation will appear here.</p>}
-            {turns.map((t, i) => (
-              <div key={i} className={`bubble ${t.role}`}>
-                <span className="who">{t.role === "user" ? "You" : "Riya (AI)"}</span>
-                {t.content}
-              </div>
-            ))}
+            {turns.map((t, i) =>
+              t.role === "link" ? (
+                <a key={i} className="linkcard" href={t.url} target="_blank" rel="noopener">
+                  <span className="lc-icon">🔗</span>
+                  <span>
+                    <b>{t.content}</b>
+                    <small>{t.note}</small>
+                  </span>
+                  <span className="lc-open">Open →</span>
+                </a>
+              ) : (
+                <div key={i} className={`bubble ${t.role}`}>
+                  <span className="who">{t.role === "user" ? "You" : "Riya (AI)"}</span>
+                  {t.content}
+                </div>
+              ),
+            )}
           </div>
 
           <form

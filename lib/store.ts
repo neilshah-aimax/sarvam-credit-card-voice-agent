@@ -74,6 +74,7 @@ export type Call = {
   applicationId?: string;
   /** Set when this call is the customer's booked callback */
   callbackId?: string;
+  identity?: Identity;
 };
 
 export type Callback = {
@@ -113,14 +114,29 @@ export type Customer = {
   avgWillingness?: number;
   latestCallSummary?: string;
   accountSummary?: string;
+  /** Names given on calls that differ from the record (never overwritten without verification) */
+  nameHistory?: { name: string; at: string; callId: string; note: string }[];
+  /** Notes for staff, e.g. "Mobile also used by CUS-123 (different name)" */
+  flags?: string[];
   createdAt: string;
   updatedAt: string;
+};
+
+export type Identity = {
+  /** How this call was linked to a stored customer */
+  matchedBy: "none" | "device" | "callback" | "mobile";
+  /** new: no record; unverified: record found but caller not yet confirmed; verified: confirmed;
+   *  different_person: someone else on a shared device (new record); not_verified: could not confirm */
+  status: "new" | "unverified" | "verified" | "different_person" | "not_verified";
+  recordName?: string;
+  attempts?: number;
+  note?: string;
 };
 
 export type Message = {
   id: string;
   customerId: string;
-  channel: "sms" | "email";
+  channel: "sms" | "email" | "chat";
   to: string;
   body: string;
   link?: string;

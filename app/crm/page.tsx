@@ -66,7 +66,7 @@ export default async function CRM() {
                 )}
                 {customers.map((c) => (
                   <tr key={c.id}>
-                    <td><a href={`/crm/${c.id}`}><b>{c.name ?? "Unknown caller"}</b></a><br /><span className="muted small">{c.city ?? ""}</span></td>
+                    <td><a href={`/crm/${c.id}`}><b>{c.name ?? "Unknown caller"}</b></a><br /><span className="muted small">{c.city ?? ""}</span>{c.flags?.length ? <><br /><span className="flagnote" title={c.flags.join("\n")}>⚠ {c.flags.length} identity note{c.flags.length > 1 ? "s" : ""}</span></> : null}</td>
                     <td>{maskMobile(c.mobile) || <span className="muted small">{c.ip ?? "–"}</span>}</td>
                     <td>{LANG_LABEL[c.language] ?? c.language}</td>
                     <td><Score value={c.avgSentiment} /></td>

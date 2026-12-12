@@ -52,6 +52,13 @@ export async function POST(req: NextRequest) {
       compliance: [],
       toolLog: [],
       callbackId: usableCallback?.id,
+      // A callback link reached the customer's own phone, which counts as verification. A known
+      // browser alone does not: someone else may be using the same device.
+      identity: usableCallback
+        ? { matchedBy: "callback", status: "verified", recordName: customer.name }
+        : returning
+          ? { matchedBy: "device", status: "unverified", recordName: customer.name, attempts: 0 }
+          : { matchedBy: "none", status: "new" },
     };
     if (usableCallback) {
       usableCallback.status = "completed";

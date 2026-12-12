@@ -24,7 +24,7 @@ export async function GET(_: NextRequest, { params }: { params: { id: string } }
     humanOffered: call.toolLog.some((l) => l === "human_requested(offered=true)"),
   });
   return NextResponse.json({
-    call: { id: call.id, startedAt: call.startedAt, endedAt: call.endedAt, language: call.language, city: call.city, transcript: call.transcript, compliance: call.compliance, toolLog: call.toolLog, analytics: call.analytics, callbackId: call.callbackId },
+    call: { id: call.id, startedAt: call.startedAt, endedAt: call.endedAt, language: call.language, city: call.city, transcript: call.transcript, compliance: call.compliance, toolLog: call.toolLog, analytics: call.analytics, callbackId: call.callbackId, identity: call.identity },
     customer: customer ? { id: customer.id, name: customer.name, stage: customer.stage, mobile: customer.mobile ? customer.mobile.replace(/^(\d{2})\d{5}(\d{3})$/, "$1•••••$2") : undefined } : null,
     state,
     metrics,

@@ -11,6 +11,8 @@ import { openingLine, partOfDay } from "../lib/greetings.ts";
 import { advanceStage } from "../lib/store.ts";
 import { toSpeech, indianWords } from "../lib/speech.ts";
 import { parseIndiaLocal, validateCallbackTime } from "../lib/callbacks.ts";
+import { confirmIdentity, identityContext, normCity, sameName } from "../lib/identity.ts";
+import { db, type Call, type Customer } from "../lib/store.ts";
 
 test("FAQ search finds fee, lounge, score and document answers", () => {
   assert.match(search("what is the late payment fee")[0].text, /late fee/i);
@@ -116,4 +118,43 @@ test("callbacks: India time, calling hours, future only", () => {
   assert.match(validateCallbackTime(parseIndiaLocal("2026-12-13T21:30")!, now)!, /9 AM and 8 PM/);
   assert.match(validateCallbackTime(parseIndiaLocal("2026-12-12T10:00")!, now)!, /passed/);
   assert.equal(parseIndiaLocal("tomorrow"), null);
+});
+
+test("identity: verify before recalling, new row for a different person", async () => {
+  assert.equal(normCity("Bengaluru"), normCity("bangalore"));
+  assert.ok(sameName("Neil", "neil shah"));
+  assert.ok(!sameName("Neil", "Chetan"));
+
+  const now = new Date().toISOString();
+  const neil: Customer = { id: "CUS-TESTNEIL", name: "Neil", city: "Mumbai", visitorIds: ["V-TEST"], language: "en-IN", stage: "interested", profile: {}, callIds: ["CALL-OLD", "CALL-NEW"], createdAt: now, updatedAt: now };
+  const old: Call = { id: "CALL-OLD", customerId: neil.id, startedAt: "2026-12-12T17:55:00Z", endedAt: "2026-12-12T18:03:00Z", language: "en-IN", transcript: [], compliance: [], toolLog: [], analytics: { summary: "Asked about the Travel Plus card.", sentiment: 70, willingness: 60, stage: "interested", productsDiscussed: [], objections: [], nextStep: "", keyFacts: {}, outcome: "Callback booked" } };
+  await db.saveCustomer(neil);
+  await db.saveCall(old);
+  const mk = (): Call => ({ id: "CALL-NEW", customerId: neil.id, startedAt: now, language: "en-IN", transcript: [], compliance: [], toolLog: [], identity: { matchedBy: "device", status: "unverified", recordName: "Neil", attempts: 0 } });
+
+  // Unverified: nothing stored is given to the model.
+  let call = mk();
+  const ctx0 = await identityContext(call, neil);
+  assert.doesNotMatch(ctx0, /Mumbai|Travel Plus/);
+
+  // Wrong city twice: not verified, city never revealed.
+  let r = await confirmIdentity({ confirms_record_name: true, stated_city: "Pune" }, call, neil);
+  assert.equal(r.result.verified, false);
+  r = await confirmIdentity({ confirms_record_name: true, stated_city: "Delhi" }, call, neil);
+  assert.equal(call.identity!.status, "not_verified");
+  assert.doesNotMatch(JSON.stringify(r.result), /Mumbai/);
+
+  // Right city: verified, earlier call with its date is available.
+  call = mk();
+  r = await confirmIdentity({ confirms_record_name: true, stated_city: "Bombay" }, call, neil);
+  assert.equal(call.identity!.status, "verified");
+  assert.match(JSON.stringify(r.result.earlier_calls), /12 December.*Travel Plus/);
+
+  // A different person on the same device gets their own record.
+  call = mk();
+  r = await confirmIdentity({ confirms_record_name: false, stated_name: "Chetan", stated_city: "Bangalore", relationship: "different_person" }, call, neil);
+  assert.notEqual(r.customer.id, neil.id);
+  assert.equal(r.customer.name, "Chetan");
+  assert.equal(call.customerId, r.customer.id);
+  assert.equal(call.identity!.status, "different_person");
 });

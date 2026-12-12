@@ -9,7 +9,8 @@
 import { db, newId, type Message } from "./store.ts";
 
 export async function sendMessage(m: Omit<Message, "id" | "createdAt" | "delivered">): Promise<Message> {
-  const msg: Message = { ...m, id: newId("MSG"), createdAt: new Date().toISOString(), delivered: "simulated" };
+  // "chat" messages are shown straight in the customer's conversation, so they count as delivered.
+  const msg: Message = { ...m, id: newId("MSG"), createdAt: new Date().toISOString(), delivered: m.channel === "chat" ? "sent" : "simulated" };
   const key = process.env.RESEND_API_KEY;
   if (m.channel === "email" && key && /@/.test(m.to)) {
     try {

@@ -18,6 +18,7 @@ import {
 import { db } from "@/lib/store";
 import { search } from "@/lib/retrieval";
 import { nowInIndia } from "@/lib/callbacks";
+import { identityContext } from "@/lib/identity";
 import { CONTACT } from "@/lib/greetings";
 
 export const runtime = "nodejs";
@@ -79,9 +80,9 @@ export async function POST(req: NextRequest) {
 
     const liveApp = call.applicationId ? await db.getApplication(call.applicationId) : null;
     const cb = call.callbackId ? await db.getCallback(call.callbackId) : null;
-    const cbContext = cb
-      ? `This call is the callback the customer booked about "${cb.topic}". What happened before: ${customer.accountSummary ?? customer.latestCallSummary ?? "no summary"}. Profile on record: ${Object.entries(customer.profile).map(([k, v]) => `${k}: ${v}`).join("; ").slice(0, 600)}. Pick up from there; do not repeat questions already answered unless confirming.`
-      : undefined;
+    const cbContext = cb ? `This call is the callback the customer booked about "${cb.topic}". Pick up from their earlier calls (see IDENTITY); do not repeat questions already answered unless confirming.` : undefined;
+    const idStatus = call.identity?.status ?? "new";
+    const idBlock = await identityContext(call, customer);
 
     // Look up the FAQ for every turn (in-memory, about 1 ms) and hand the best matches to the model,
     // so it answers from the bank's document without spending an extra model round trip on a tool call.
@@ -99,8 +100,8 @@ export async function POST(req: NextRequest) {
         preferred: call.language,
         current: lang,
         interestCardName: CARDS.find((c) => c.id === call.interestCard)?.name,
-        guessedCity: customer.city ? undefined : call.city,
-        knownName: customer.name,
+        // The network city is only a hint, and only for callers we know nothing about yet.
+        guessedCity: idStatus === "new" || idStatus === "different_person" ? (customer.city ? undefined : call.city) : undefined,
         declines,
         sensitiveShared: found,
         nowIndia: nowInIndia(),
@@ -111,9 +112,10 @@ export async function POST(req: NextRequest) {
         : liveApp && liveApp.status === "submitted"
           ? `\nApplication ${liveApp.id} is already submitted on this call. Do not resubmit; next is DigiLocker verification and the joining-fee payment link if relevant.`
           : "") +
-      (customer.name ? `\nCustomer name on record: ${customer.name}.` : "") +
-      (customer.city ? ` City on record: ${customer.city}.` : "") +
-      (customer.mobile ? " Consented mobile on record." : " No consented contact details yet.") +
+      `\n\n${idBlock}` +
+      (idStatus === "verified" || idStatus === "new" || idStatus === "different_person"
+        ? `\n${customer.name ? `Customer: ${customer.name}. ` : ""}${customer.city ? `City: ${customer.city}. ` : ""}${customer.mobile ? "Consented mobile on file." : "No consented contact details yet; links can still be shared in this chat."}`
+        : "") +
       kbBlock;
 
     const messages: Msg[] = [{ role: "system", content: system }, ...call.transcript.slice(-30).map((t) => ({ role: t.role, content: t.content }) as Msg)];
@@ -170,7 +172,7 @@ export async function POST(req: NextRequest) {
 
     const state = complianceState(call.transcript, {
       events: call.compliance,
-      consentGiven: Boolean(customer.profile.contact_consent),
+      consentGiven: Boolean(ctx.customer.profile.contact_consent),
       feesDisclosed: priorFees || feesMentioned(reply),
       applicationCreated: Boolean(call.applicationId) || events.some((e) => e.kind === "application"),
       ended: ctx.ended,
@@ -179,7 +181,7 @@ export async function POST(req: NextRequest) {
     });
 
     await db.saveCall(call);
-    await db.saveCustomer(customer);
+    await db.saveCustomer(ctx.customer);
 
     return NextResponse.json({
       reply,
@@ -188,7 +190,8 @@ export async function POST(req: NextRequest) {
       compliance: { state, events: call.compliance },
       newCompliance: newEvents,
       ended: ctx.ended,
-      customer: { name: customer.name, city: customer.city, stage: customer.stage },
+      customer: { name: ctx.customer.name, city: idStatus === "unverified" ? undefined : ctx.customer.city, stage: ctx.customer.stage },
+      identity: call.identity?.status ?? "new",
       application: call.applicationId ? await db.getApplication(call.applicationId) : null,
       model,
       ms: Date.now() - t0,

@@ -5,7 +5,7 @@ import { RULES, type RuleStatus } from "@/lib/compliance";
 import type { Application, CallAnalytics, ComplianceEvent, TurnMetrics } from "@/lib/store";
 
 type Data = {
-  call: { id: string; startedAt: string; endedAt?: string; language: string; city?: string; transcript: { role: string; content: string; at?: string }[]; compliance: ComplianceEvent[]; toolLog: string[]; analytics?: CallAnalytics; callbackId?: string };
+  call: { id: string; startedAt: string; endedAt?: string; language: string; city?: string; transcript: { role: string; content: string; at?: string }[]; compliance: ComplianceEvent[]; toolLog: string[]; analytics?: CallAnalytics; callbackId?: string; identity?: { matchedBy: string; status: string; recordName?: string } };
   customer: { id: string; name?: string; stage: string; mobile?: string } | null;
   state: Record<string, RuleStatus>;
   metrics: TurnMetrics[];
@@ -65,6 +65,12 @@ export function LiveMonitor({ id }: { id: string }) {
         {call.city ? ` · network city ${call.city}` : ""}
         {customer?.mobile ? ` · ${customer.mobile}` : ""} · stage {(customer?.stage ?? "").replace(/_/g, " ")}
         {call.callbackId ? ` · booked callback ${call.callbackId}` : ""} · updates every 2 seconds
+      </p>
+      <p>
+        <span className={`badge ${call.identity?.status === "verified" ? "good" : call.identity?.status === "unverified" || call.identity?.status === "not_verified" ? "warn" : ""}`}>
+          Identity: {({ new: "new customer", unverified: "record found, not yet verified", verified: "verified", different_person: "different person on a shared device", not_verified: "could not be verified" } as Record<string, string>)[call.identity?.status ?? "new"]}
+        </span>{" "}
+        {call.identity?.matchedBy && call.identity.matchedBy !== "none" && <span className="muted small">matched by {call.identity.matchedBy}{call.identity.recordName ? ` to "${call.identity.recordName}"` : ""}</span>}
       </p>
 
       <div className="detail-grid">

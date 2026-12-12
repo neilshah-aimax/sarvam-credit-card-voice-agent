@@ -9,6 +9,7 @@ import { sendMessage } from "./messaging.ts";
 import { advanceStage, db, mergeCustomers, newId, type Call, type Customer } from "./store.ts";
 import { CONTACT } from "./greetings.ts";
 import { formatIndia, parseIndiaLocal, validateCallbackTime } from "./callbacks.ts";
+import { confirmIdentity, sameName } from "./identity.ts";
 
 export type ToolEvent =
   | { kind: "faq"; query: string; hits: string[] }
@@ -18,10 +19,11 @@ export type ToolEvent =
   | { kind: "live_application"; id: string; card: string; status: string; changed: string[] }
   | { kind: "payment"; id: string; amount: number; link: string; channel: string; to: string }
   | { kind: "callback"; time: string }
-  | { kind: "info"; card: string; channel: string; to: string }
+  | { kind: "info"; card: string; channel: string; to: string; link?: string }
   | { kind: "end"; reason: string };
 
 export type ToolContext = {
+  /** May be replaced during the call (for example, a different person on a shared device) */
   customer: Customer;
   call: Call;
   baseUrl: string;
@@ -33,9 +35,29 @@ export type ToolContext = {
 /** Kept for the lead card in the UI */
 export type Lead = { leadId: string; type: string; name: string; mobile: string; card?: string; city?: string; preferredTime?: string };
 
-const channelProp = { type: "string", enum: ["sms", "email"], description: "How to send it; default sms" };
+const channelProp = {
+  type: "string",
+  enum: ["chat", "sms", "email"],
+  description: "chat = shown right here in the conversation (no number needed); sms or email need a consented number or address. The link is always shown in the chat as well.",
+};
 
 export const TOOL_SPECS = [
+  {
+    type: "function" as const,
+    function: {
+      name: "confirm_identity",
+      description: "Use when this device or number has a stored customer record that is NOT yet verified (see IDENTITY). Either confirm the caller is that customer (with the city they state), or record that they are a different person or the same person with a different name.",
+      parameters: {
+        type: "object",
+        properties: {
+          confirms_record_name: { type: "boolean", description: "True if the caller says they are the customer named in the record" },
+          stated_name: { type: "string", description: "The name the caller gave, in English letters" },
+          stated_city: { type: "string", description: "The city the caller says they gave last time" },
+          relationship: { type: "string", enum: ["different_person", "same_person_new_name"], description: "Only when the caller's name differs from the record" },
+        },
+      },
+    },
+  },
   {
     type: "function" as const,
     function: {
@@ -251,11 +273,39 @@ function findCard(name: string | undefined): Card | undefined {
   return CARDS.find((c) => c.name.toLowerCase() === n) ?? CARDS.find((c) => n.includes(c.id.split("-")[0]) || c.name.toLowerCase().includes(n) || n.includes(c.name.toLowerCase().replace("aakash ", "").replace(" card", "")));
 }
 
-function contactFor(customer: Customer, channel: string | undefined): { channel: "sms" | "email"; to: string } | null {
+function contactFor(customer: Customer, channel: string | undefined): { channel: "sms" | "email" | "chat"; to: string } {
+  if (channel === "chat") return { channel: "chat", to: "this conversation" };
   if (channel === "email" && customer.email) return { channel: "email", to: customer.email };
   if (customer.mobile) return { channel: "sms", to: customer.mobile };
   if (customer.email) return { channel: "email", to: customer.email };
-  return null;
+  return { channel: "chat", to: "this conversation" }; // no consented contact: share it in the chat
+}
+
+/** Save a consented mobile number, handling a number that already belongs to another customer. */
+async function attachMobile(mobile: string, ctx: ToolContext): Promise<{ conflict?: string }> {
+  const { call } = ctx;
+  const existing = await db.findCustomerByMobile(mobile);
+  if (existing && existing.id !== ctx.customer.id) {
+    if (!ctx.customer.name || sameName(existing.name, ctx.customer.name)) {
+      // Very likely the same person on a new device: link the records, but stored details stay
+      // hidden until the caller verifies (knowing a number is not proof of identity).
+      const merged = await mergeCustomers(existing, ctx.customer);
+      Object.assign(ctx.customer, merged); // same object, so every reference sees the linked record
+      call.customerId = merged.id;
+      if (call.identity?.status !== "verified") call.identity = { matchedBy: "mobile", status: "unverified", recordName: merged.name, attempts: 0 };
+    } else {
+      // Same number, different name: never merge and never reveal the other record.
+      const note = `Mobile ${mobile.slice(0, 2)}•••••${mobile.slice(-3)} is also on ${existing.id} under a different name`;
+      ctx.customer.flags = Array.from(new Set([...(ctx.customer.flags ?? []), note]));
+      existing.flags = Array.from(new Set([...(existing.flags ?? []), `Mobile also given by ${ctx.customer.id} under a different name`]));
+      await db.saveCustomer(existing);
+      ctx.customer.mobile = mobile;
+      return { conflict: "This number is already registered with us under a different name. Do not reveal anything about that record. Tell the customer the number will be confirmed with a one-time password on the secure application page, then continue." };
+    }
+  }
+  ctx.customer.mobile = mobile;
+  await db.linkMobile(mobile, ctx.customer.id);
+  return {};
 }
 
 export const REQUIRED_FIELDS = ["name", "mobile", "address_line", "city", "pincode", "employment", "income_range"] as const;
@@ -278,6 +328,13 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
   const { customer, call, events } = ctx;
   call.toolLog.push(`${name}(${rawArgs.slice(0, 200)})`);
 
+  if (name === "confirm_identity") {
+    const { result, customer: next } = await confirmIdentity(args as Record<string, never>, call, customer);
+    ctx.customer = next;
+    events.push({ kind: "profile", fields: { identity: String(call.identity?.status ?? "") } });
+    return JSON.stringify(result);
+  }
+
   if (name === "search_knowledge_base") {
     const query = String(args.query ?? "");
     const hits = search(query, 3);
@@ -296,8 +353,19 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
   if (name === "update_customer") {
     const saved: Record<string, string> = {};
     const str = (k: string) => (args[k] !== undefined && args[k] !== null && String(args[k]).trim() ? String(args[k]).trim() : undefined);
-    if (str("name")) customer.name = saved.name = str("name")!;
-    if (str("city")) customer.city = saved.city = str("city")!;
+    // A stored name or city is never overwritten until the caller is verified (see IDENTITY).
+    const guarded = call.identity?.status === "unverified" || call.identity?.status === "not_verified";
+    if (str("name")) {
+      if (guarded && customer.name && !sameName(customer.name, str("name"))) {
+        if (call.identity?.status === "unverified")
+          return JSON.stringify({ ok: false, error: `The record on this device is under a different name. Do not change it: call confirm_identity first (different person, or same person with a different name).` });
+        customer.profile.name_given_on_call = saved.name_given_on_call = str("name")!;
+      } else customer.name = saved.name = str("name")!;
+    }
+    if (str("city")) {
+      if (guarded && customer.city && call.identity?.status !== "verified") customer.profile.city_given_on_call = saved.city_given_on_call = str("city")!;
+      else customer.city = saved.city = str("city")!;
+    }
     for (const k of ["employment", "income_range", "spend_categories", "existing_card", "travel", "interested_card"]) {
       const v = str(k);
       if (v) customer.profile[k] = saved[k] = v;
@@ -310,15 +378,12 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
     if (str("mobile")) {
       const mobile = str("mobile")!.replace(/\D/g, "").slice(-10);
       if (!/^[6-9]\d{9}$/.test(mobile)) return JSON.stringify({ ok: false, error: "Not a valid 10-digit Indian mobile number. Ask the customer to repeat it slowly." });
-      const existing = await db.findCustomerByMobile(mobile);
-      if (existing && existing.id !== customer.id) {
-        // Same person calling again from a new device: merge into the existing record.
-        const merged = await mergeCustomers(existing, customer);
-        Object.assign(customer, merged);
-        call.customerId = merged.id;
+      const { conflict } = await attachMobile(mobile, ctx);
+      saved.mobile = mobile;
+      if (conflict) {
+        events.push({ kind: "profile", fields: saved });
+        return JSON.stringify({ ok: true, saved, warning: conflict });
       }
-      customer.mobile = saved.mobile = mobile;
-      await db.linkMobile(mobile, customer.id);
     }
     if (str("email")) customer.email = saved.email = str("email")!;
     if (args.consent === true) customer.profile.contact_consent = saved.contact_consent = new Date().toISOString();
@@ -394,15 +459,9 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
         const m = str("mobile")!.replace(/\D/g, "").slice(-10);
         if (/^[6-9]\d{9}$/.test(m)) {
           set("mobile", m);
-          const existing = await db.findCustomerByMobile(m);
-          if (existing && existing.id !== customer.id) {
-            const merged = await mergeCustomers(existing, customer);
-            Object.assign(customer, merged);
-            call.customerId = merged.id;
-            app.customerId = merged.id;
-          }
-          customer.mobile = m;
-          await db.linkMobile(m, customer.id);
+          const { conflict } = await attachMobile(m, ctx);
+          app.customerId = ctx.customer.id;
+          if (conflict) errors.push(conflict);
         } else errors.push("Mobile is not a valid 10-digit Indian number; ask them to repeat it slowly.");
       }
       if (str("email")) {
@@ -550,8 +609,9 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
   }
 
   if (name === "schedule_callback") {
+    // A callback reminder has to reach the customer, so it needs a consented mobile or email.
+    if (!customer.mobile && !customer.email) return NEED_CONTACT;
     const contact = contactFor(customer, "sms");
-    if (!contact) return NEED_CONTACT;
     const when = parseIndiaLocal(String(args.when_india ?? ""));
     if (!when) return JSON.stringify({ ok: false, error: "Give when_india as YYYY-MM-DDTHH:mm in India time, worked out from the current date and time." });
     const problem = validateCallbackTime(when);
@@ -595,10 +655,10 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
       channel: contact.channel,
       to: contact.to,
       kind: "info",
-      link: `${ctx.baseUrl}/#cards`,
-      body: `Aakash Bank: ${card.name} - ${card.tagline}. Joining fee Rs ${card.joiningFee} + GST, annual fee Rs ${card.annualFee} + GST (${card.feeWaiver}). Details: ${ctx.baseUrl}/#cards . Questions: ${CONTACT.phone}.`,
+      link: `${ctx.baseUrl}/cards/${card.id}`,
+      body: `Aakash Bank: ${card.name} - ${card.tagline}. Joining fee Rs ${card.joiningFee} + GST, annual fee Rs ${card.annualFee} + GST (${card.feeWaiver}). Key facts: ${ctx.baseUrl}/cards/${card.id} . Questions: ${CONTACT.phone}.`,
     });
-    events.push({ kind: "info", card: card.name, channel: contact.channel, to: contact.to });
+    events.push({ kind: "info", card: card.name, channel: contact.channel, to: contact.to, link: `${ctx.baseUrl}/cards/${card.id}` });
     return JSON.stringify({ ok: true });
   }
 

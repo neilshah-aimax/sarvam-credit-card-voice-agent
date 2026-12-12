@@ -35,6 +35,16 @@ export default async function CustomerPage({ params }: { params: { id: string } 
               ))}
             </div>
           </section>
+          {(c.flags?.length || c.nameHistory?.length) ? (
+            <section className="panel">
+              <h3>Identity notes</h3>
+              <ul className="plain small">
+                {(c.flags ?? []).map((f) => <li key={f}>⚠ {f}</li>)}
+                {(c.nameHistory ?? []).map((n, i) => <li key={i}>Name given on call {n.callId}: <b>{n.name}</b> ({fmtDate(n.at)}). {n.note}.</li>)}
+              </ul>
+              <p className="muted small">Stored details are never shared on a call until the caller is verified. Name changes need KYC documents.</p>
+            </section>
+          ) : null}
           <section className="panel">
             <h3>Follow-ups</h3>
             <ul className="plain">
