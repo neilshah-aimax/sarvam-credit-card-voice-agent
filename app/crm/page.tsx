@@ -18,7 +18,7 @@ export default async function CRM() {
     <div className="staff">
       <StaffNav active="crm" />
       <main className="staff-main">
-        <h1>Customers</h1>
+        <h1>CRM database · customers</h1>
         <div className="kpis">
           <div><span>Customers</span><b>{customers.length}</b></div>
           <div><span>Calls</span><b>{calls.length}</b></div>

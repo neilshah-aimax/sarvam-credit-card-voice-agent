@@ -9,7 +9,7 @@ export default async function Inbox() {
     <div className="staff">
       <StaffNav active="inbox" />
       <main className="staff-main">
-        <h1>SMS and email outbox</h1>
+        <h1>Messaging gateway · SMS and email sent</h1>
         <p className="muted">Messages Riya sent after calls. SMS is simulated: real SMS in India needs a registered sender ID and approved templates on TRAI&apos;s DLT platform. Email is sent for real only if an email service key is configured.</p>
         <div className="phone-list">
           {msgs.length === 0 && <p className="muted">No messages yet.</p>}

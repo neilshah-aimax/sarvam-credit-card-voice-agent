@@ -95,7 +95,7 @@ export default function Apply({ params }: { params: { id: string } }) {
                   ))}
                   <label>
                     <span>Mobile (verified on call)</span>
-                    <input value={app.fields.mobile ? app.fields.mobile.replace(/^(\d{2})\d{5}(\d{3})$/, "$1•••••$2") : ""} disabled />
+                    <input value={app.fields.mobile ?? ""} disabled />
                   </label>
                 </div>
 

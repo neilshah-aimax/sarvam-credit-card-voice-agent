@@ -1,0 +1,13 @@
+# Sends callback reminders that are due. GitHub runs this roughly every 5 minutes
+# (it can be a few minutes late). Staff pages and new calls also trigger it.
+name: Callback reminders
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+jobs:
+  dispatch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send due callback reminders
+        run: curl -fsS -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" https://sarvam-credit-card-voice-agent.vercel.app/api/callbacks/dispatch

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { openingLine, type LangCode } from "@/lib/greetings";
+import { callbackOpeningLine, openingLine, type LangCode } from "@/lib/greetings";
+import { dispatchDueCallbacks } from "@/lib/callbacks";
 import { db, newId, type Call, type Customer } from "@/lib/store";
 
 export const runtime = "nodejs";
@@ -9,7 +10,7 @@ const LANGS = new Set(["en-IN", "hi-IN", "mr-IN", "gu-IN"]);
 
 export async function POST(req: NextRequest) {
   try {
-    const body = (await req.json()) as { visitorId?: string; language?: string; hour?: number; interestCard?: string };
+    const body = (await req.json()) as { visitorId?: string; language?: string; hour?: number; interestCard?: string; callbackId?: string };
     const lang = (LANGS.has(body.language ?? "") ? body.language : "en-IN") as LangCode;
     const hour = Number.isFinite(body.hour) ? Number(body.hour) : new Date().getHours();
 
@@ -19,7 +20,14 @@ export async function POST(req: NextRequest) {
     const ip = (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim() || undefined;
 
     const visitorId = (body.visitorId ?? "").slice(0, 64) || newId("V");
-    let customer: Customer | null = await db.findCustomerByVisitor(visitorId);
+    // A customer returning through their callback link is matched to their record even on a new device.
+    const callback = body.callbackId ? await db.getCallback(body.callbackId) : null;
+    const usableCallback = callback && callback.status !== "cancelled" && callback.status !== "completed" ? callback : null;
+    let customer: Customer | null = usableCallback ? await db.getCustomer(usableCallback.customerId) : await db.findCustomerByVisitor(visitorId);
+    if (usableCallback && customer && !customer.visitorIds.includes(visitorId)) {
+      customer.visitorIds.push(visitorId);
+      await db.linkVisitor(visitorId, customer.id);
+    }
     const returning = Boolean(customer?.name);
     if (!customer) {
       const now = new Date().toISOString();
@@ -29,7 +37,9 @@ export async function POST(req: NextRequest) {
     customer.ip = ip ?? customer.ip;
     customer.language = lang;
 
-    const greeting = openingLine(lang, hour, returning ? customer.name : undefined);
+    const greeting = usableCallback
+      ? callbackOpeningLine(lang, hour, customer.name, usableCallback.topic)
+      : openingLine(lang, hour, returning ? customer.name : undefined);
     const call: Call = {
       id: newId("CALL"),
       customerId: customer.id,
@@ -41,11 +51,20 @@ export async function POST(req: NextRequest) {
       transcript: [{ role: "assistant", content: greeting, at: new Date().toISOString() }],
       compliance: [],
       toolLog: [],
+      callbackId: usableCallback?.id,
     };
+    if (usableCallback) {
+      usableCallback.status = "completed";
+      usableCallback.completedCallId = call.id;
+      await db.saveCallback(usableCallback);
+    }
     customer.callIds = [call.id, ...customer.callIds];
     await db.saveCall(call);
     await db.saveCustomer(customer);
-    return NextResponse.json({ callId: call.id, customerId: customer.id, visitorId, greeting, city: city ?? null, returningName: returning ? customer.name : null });
+    // Opportunistic: send any callback reminders that are due (the scheduled job also does this).
+    const proto = req.headers.get("x-forwarded-proto") ?? "https";
+    void dispatchDueCallbacks(`${proto}://${req.headers.get("host")}`).catch(() => {});
+    return NextResponse.json({ callId: call.id, customerId: customer.id, visitorId, greeting, city: city ?? null, returningName: returning || usableCallback ? customer.name ?? null : null });
   } catch (err) {
     console.error("call start error", err);
     return NextResponse.json({ error: "Could not start the call." }, { status: 500 });

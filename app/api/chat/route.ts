@@ -16,6 +16,8 @@ import {
   scrubCustomerText,
 } from "@/lib/compliance";
 import { db } from "@/lib/store";
+import { search } from "@/lib/retrieval";
+import { nowInIndia } from "@/lib/callbacks";
 import { CONTACT } from "@/lib/greetings";
 
 export const runtime = "nodejs";
@@ -36,14 +38,26 @@ const SAFE_FALLBACK: Record<string, string> = {
 export async function POST(req: NextRequest) {
   const t0 = Date.now();
   try {
-    const body = (await req.json()) as { callId?: string; message?: string; currentLanguage?: string };
+    const body = (await req.json()) as { callId?: string; message?: string; currentLanguage?: string; mergeWithPrevious?: boolean; previousText?: string };
     const call = body.callId ? await db.getCall(body.callId) : null;
     if (!call) return NextResponse.json({ error: "Call not found. Please start a new conversation." }, { status: 404 });
     const customer = await db.getCustomer(call.customerId);
     if (!customer) return NextResponse.json({ error: "Customer not found." }, { status: 404 });
 
     const newEvents: typeof call.compliance = [];
-    const raw = String(body.message ?? "").slice(0, 2000);
+    let raw = String(body.message ?? "").slice(0, 2000);
+    // The customer paused mid-sentence and the browser sent the rest separately before Riya's reply
+    // was spoken: join the two halves and drop the reply to the first half, which was never heard.
+    if (body.mergeWithPrevious) {
+      const n = call.transcript.length;
+      const prevClean = scrubCustomerText(String(body.previousText ?? "")).clean.trim();
+      if (n >= 2 && call.transcript[n - 1].role === "assistant" && call.transcript[n - 2].role === "user" && prevClean && call.transcript[n - 2].content.trim() === prevClean) {
+        const prev = call.transcript[n - 2].content;
+        call.transcript.splice(n - 2, 2);
+        raw = `${prev} ${raw}`.slice(0, 2000);
+        call.toolLog.push("merged_split_utterance()");
+      }
+    }
 
     // 1. Customer-side checks: mask restricted data, note abuse or a request for a human.
     const { clean, found } = scrubCustomerText(raw);
@@ -64,6 +78,20 @@ export async function POST(req: NextRequest) {
     const ctx: ToolContext = { customer, call, baseUrl: `${proto}://${host}`, feesDisclosed: priorFees, events, ended: false };
 
     const liveApp = call.applicationId ? await db.getApplication(call.applicationId) : null;
+    const cb = call.callbackId ? await db.getCallback(call.callbackId) : null;
+    const cbContext = cb
+      ? `This call is the callback the customer booked about "${cb.topic}". What happened before: ${customer.accountSummary ?? customer.latestCallSummary ?? "no summary"}. Profile on record: ${Object.entries(customer.profile).map(([k, v]) => `${k}: ${v}`).join("; ").slice(0, 600)}. Pick up from there; do not repeat questions already answered unless confirming.`
+      : undefined;
+
+    // Look up the FAQ for every turn (in-memory, about 1 ms) and hand the best matches to the model,
+    // so it answers from the bank's document without spending an extra model round trip on a tool call.
+    // Only clearly relevant answers are included: small talk ("my name is…") adds nothing.
+    const hits = search(clean, 3).filter((h) => h.id.startsWith("faq:"));
+    const kb = hits.length && hits[0].score >= 8 ? hits.filter((h) => h.score >= hits[0].score * 0.55) : [];
+    if (kb.length) call.toolLog.push(`faq_lookup(${kb.map((h) => h.id.replace("faq:", "")).join(", ")})`);
+    const kbBlock = kb.length
+      ? `\n\n# KNOWLEDGE BASE (Aakash Bank Credit Card FAQ, retrieved for this turn)\n${kb.map((h) => `- ${h.text}`).join("\n")}`
+      : "";
     const system =
       SYSTEM_PROMPT +
       "\n\n" +
@@ -75,6 +103,8 @@ export async function POST(req: NextRequest) {
         knownName: customer.name,
         declines,
         sensitiveShared: found,
+        nowIndia: nowInIndia(),
+        callbackContext: cbContext,
       }) +
       (liveApp && liveApp.status === "draft"
         ? `\nLIVE APPLICATION ${liveApp.id} for ${liveApp.card} is open on the customer's screen. Still missing: ${missingFields(liveApp.fields).join(", ") || "nothing: read the details back, restate fees, then ask for a clear yes to submit"}. Save each answer with fill_application.`
@@ -83,7 +113,8 @@ export async function POST(req: NextRequest) {
           : "") +
       (customer.name ? `\nCustomer name on record: ${customer.name}.` : "") +
       (customer.city ? ` City on record: ${customer.city}.` : "") +
-      (customer.mobile ? " Consented mobile on record." : " No consented contact details yet.");
+      (customer.mobile ? " Consented mobile on record." : " No consented contact details yet.") +
+      kbBlock;
 
     const messages: Msg[] = [{ role: "system", content: system }, ...call.transcript.slice(-30).map((t) => ({ role: t.role, content: t.content }) as Msg)];
 

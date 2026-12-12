@@ -11,12 +11,40 @@ const STOP = new Set(
   "a an the is are am be to of for on in and or with what how do does can i my me you your it this that if at by from much any have has will would should which who when there".split(" "),
 );
 
+// Common Hindi, Marathi and Gujarati banking words (and spoken forms) mapped to the
+// English terms the knowledge base uses, so a question in any of the four languages
+// finds the same answers.
+const SYNONYMS: [RegExp, string][] = [
+  [/फीस|फी|शुल्क|ફી|ચાર્જ|चार्ज/g, " fee charges "],
+  [/सालाना|वार्षिक|वार्षिक|વાર્ષિક/g, " annual "],
+  [/ब्याज|व्याज|વ્યાજ/g, " interest "],
+  [/लाउंज|लाऊंज|લાઉન્જ/g, " lounge "],
+  [/कैशबैक|कॅशबॅक|કેશબેક/g, " cashback "],
+  [/ईएमआई|ई एम आई|ઈએમઆઈ/g, " emi "],
+  [/लिमिट|सीमा|મર્યાદા|લિમિટ/g, " limit "],
+  [/पेट्रोल|ईंधन|इंधन|પેટ્રોલ|ઈંધણ/g, " fuel petrol "],
+  [/यात्रा|प्रवास|મુસાફરી|ટ્રાવેલ|ट्रैवल/g, " travel "],
+  [/रिवॉर्ड|पॉइंट|પોઈન્ટ|રિવોર્ડ/g, " reward points "],
+  [/देर से|उशीरा|મોડું|लेट/g, " late "],
+  [/भुगतान|पेमेंट|પેમેન્ટ|ચુકવણી/g, " payment pay "],
+  [/दस्तावेज|कागजात|કાગળ|ડોક્યુમેન્ટ|डॉक्यूमेंट/g, " documents "],
+  [/पात्रता|योग्यता|પાત્રતા/g, " eligibility "],
+  [/खो गया|चोरी|हरवले|ખોવાઈ|ચોરી/g, " lost stolen block "],
+  [/धोखाधड़ी|फ्रॉड|ફ્રોડ|છેતરપિંડી/g, " fraud "],
+  [/शिकायत|तक्रार|ફરિયાદ/g, " complaint "],
+  [/बंद करना|बंद करा|બંધ કરવું|બંધ/g, " close "],
+  [/विदेश|परदेश|વિદેશ|इंटरनेशनल/g, " international forex "],
+  [/स्कोर|सिबिल|સ્કોર|સિબિલ/g, " credit score cibil "],
+  [/नकद|कैश|રોકડ/g, " cash "],
+];
+
 export function tokenize(s: string): string[] {
-  return s
-    .toLowerCase()
-    .replace(/[^a-z0-9ऀ-ॿ\s]/g, " ")
+  let t = s.toLowerCase();
+  for (const [re, en] of SYNONYMS) t = t.replace(re, en);
+  return t
+    .replace(/[^a-z0-9\u0900-\u097F\u0A80-\u0AFF\s]/g, " ")
     .split(/\s+/)
-    .filter((t) => t.length > 1 && !STOP.has(t));
+    .filter((w) => w.length > 1 && !STOP.has(w));
 }
 
 function buildDocs(): Doc[] {
@@ -48,6 +76,7 @@ const avgLen = DOCS.reduce((s, d) => s + d.tokens.length, 0) / N;
 const df = new Map<string, number>();
 for (const d of DOCS) for (const t of new Set(d.tokens)) df.set(t, (df.get(t) ?? 0) + 1);
 
+/** Highest score seen for a query, used to decide whether a pre-retrieved answer is relevant enough to include. */
 export function search(query: string, k = 3): { id: string; title: string; text: string; score: number }[] {
   const q = tokenize(query);
   const k1 = 1.4;

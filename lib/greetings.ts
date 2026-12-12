@@ -50,6 +50,19 @@ export function openingLine(lang: LangCode, hour: number, knownName?: string): s
   return body[lang] + nameAsk[lang];
 }
 
+/** Opening for a callback the customer booked: same disclosures, plus the reason for the call. */
+export function callbackOpeningLine(lang: LangCode, hour: number, name: string | undefined, topic: string): string {
+  const s = SALUTE[lang][partOfDay(hour)];
+  const n = name ? ` ${name}` : "";
+  const lines: Record<LangCode, string> = {
+    "en-IN": `${s}${n}, this is Riya from ${BANK_NAME}, an AI-powered virtual assistant, not a human. This is the callback you booked about ${topic}. This call is recorded and transcribed for quality and compliance, and you can ask for a human specialist at any time. Is this a good time to continue?`,
+    "hi-IN": `${s}${n}${name ? " जी" : ""}, मैं ${BANK_NAME} से रिया बोल रही हूँ, एक AI आधारित virtual assistant, कोई इंसान नहीं। यह ${topic} के बारे में आपका बुक किया हुआ callback है। यह call quality और compliance के लिए record और transcribe की जा रही है, और आप कभी भी human specialist से बात करने के लिए कह सकते हैं। क्या अभी बात करना ठीक रहेगा?`,
+    "mr-IN": `${s}${n}, मी ${BANK_NAME} मधून रिया बोलत आहे, एक AI आधारित virtual assistant, माणूस नाही. ${topic} बद्दल तुम्ही बुक केलेला हा callback आहे. हा call quality आणि compliance साठी record आणि transcribe केला जात आहे, आणि तुम्ही कधीही human specialist शी बोलू शकता. आत्ता बोलणं सोयीचं आहे का?`,
+    "gu-IN": `${s}${n}, હું ${BANK_NAME} તરફથી રિયા બોલું છું, એક AI આધારિત virtual assistant, કોઈ માણસ નહીં. ${topic} વિશે આપે બુક કરેલો આ callback છે. આ call quality અને compliance માટે record અને transcribe થઈ રહ્યો છે, અને આપ ગમે ત્યારે human specialist સાથે વાત કરી શકો છો. શું અત્યારે વાત કરવી અનુકૂળ છે?`,
+  };
+  return lines[lang];
+}
+
 /** Closing guidance given to the model so its final turn always thanks the customer and shares contact details. */
 export function closingGuidance(): string {
   return `When the conversation is ending (customer is done, declined, or a next step is agreed), say a warm, professional closing in the customer's language: summarise the next step in one sentence, share that they can reach ${BANK_NAME} customer care on ${CONTACT.phone} (${CONTACT.hours}) or email ${CONTACT.email}, thank them by name, and wish them a good day. Then call end_call.`;

@@ -9,6 +9,8 @@ import { turnInstructions } from "../lib/prompt.ts";
 import { checkAgentReply, scrubCustomerText, countDeclines, complianceState } from "../lib/compliance.ts";
 import { openingLine, partOfDay } from "../lib/greetings.ts";
 import { advanceStage } from "../lib/store.ts";
+import { toSpeech, indianWords } from "../lib/speech.ts";
+import { parseIndiaLocal, validateCallbackTime } from "../lib/callbacks.ts";
 
 test("FAQ search finds fee, lounge, score and document answers", () => {
   assert.match(search("what is the late payment fee")[0].text, /late fee/i);
@@ -92,4 +94,26 @@ test("live application: required fields and allowed questions", () => {
   assert.equal(checkAgentReply("कृपया अपना पिन कोड बताइए?", ctx).length, 0);
   assert.equal(checkAgentReply("Please share your ATM PIN.", ctx)[0]?.rule, "no_sensitive_data");
   assert.equal(checkAgentReply("कृपया अपना पिन बताइए?", ctx)[0]?.rule, "no_sensitive_data");
+});
+
+test("speech: numbers, IDs and abbreviations are read correctly", () => {
+  assert.equal(indianWords(150000), "one lakh fifty thousand");
+  assert.equal(indianWords(2950), "two thousand nine hundred fifty");
+  assert.match(toSpeech("The fee is Rs 2,500 plus GST."), /two thousand five hundred rupees plus G S T/);
+  assert.match(toSpeech("Reference APP-YF4RENDA."), /A P P, Y F 4 R E N D A/);
+  assert.match(toSpeech("PIN code 400067"), /4 0 0 0 6 7/);
+  assert.match(toSpeech("Call 1800-000-1234"), /1 8 0 0, 0 0 0, 1 2 3 4/);
+  assert.match(toSpeech("Your PAN and PIN are never asked."), /Your PAN and PIN are never asked/);
+  assert.match(toSpeech("Thank you, Neil."), /^Thank you, Neil\.$/);
+  assert.match(toSpeech("सालाना फीस ₹2,500 है", "hi-IN"), /2 हज़ार 500 रुपये/);
+});
+
+test("callbacks: India time, calling hours, future only", () => {
+  const now = new Date("2026-12-12T18:00:00Z"); // 11:30 PM in India
+  const tomorrow6pm = parseIndiaLocal("2026-12-13T18:00")!;
+  assert.equal(tomorrow6pm.toISOString(), "2026-12-13T12:30:00.000Z");
+  assert.equal(validateCallbackTime(tomorrow6pm, now), null);
+  assert.match(validateCallbackTime(parseIndiaLocal("2026-12-13T21:30")!, now)!, /9 AM and 8 PM/);
+  assert.match(validateCallbackTime(parseIndiaLocal("2026-12-12T10:00")!, now)!, /passed/);
+  assert.equal(parseIndiaLocal("tomorrow"), null);
 });

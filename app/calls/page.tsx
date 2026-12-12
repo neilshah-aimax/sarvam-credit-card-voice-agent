@@ -10,7 +10,7 @@ export default async function Calls() {
     <div className="staff">
       <StaffNav active="calls" />
       <main className="staff-main">
-        <h1>Call transcripts</h1>
+        <h1>Call records</h1>
         <section className="panel">
           <div className="table-wrap">
             <table className="crm">

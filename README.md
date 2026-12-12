@@ -5,7 +5,10 @@ A complete credit card sales setup for a demo bank, built around a real-time voi
 - **Riya**, a voice agent that sells cards in English, Hindi, Marathi and Gujarati (and mixes of them). It is professional, follows Indian rules, and tries to close.
 - A **live compliance monitor** beside the call. It checks every reply against Indian rules *before* it is spoken.
 - What happens after the call: an **SMS/email outbox**, a **pre-filled application form**, and a **mock payment page**.
-- Staff screens: a **CRM** with a sales funnel, and **call transcripts** with sentiment and willingness-to-buy scores.
+- A public **credit card FAQ** page (`/help`, 66 questions). Riya answers from the same data: the best matches are looked up on every turn (in memory, about 1 ms) and handed to the model, so no extra model call is needed.
+- A **live application** that Riya fills in on the call and submits after reading it back, stating the fees and getting a clear yes. Identity (PAN, Aadhaar) is never taken by voice; the customer verifies it through DigiLocker.
+- **Callbacks** at a time the customer chooses (9 AM to 8 PM India time). At that time the customer gets a message with a link that reopens the conversation with Riya, who already has the context.
+- **Riya's connected systems** (`/console`, staff only): live call monitor (compliance checks and response times, turn by turn), CRM database, call records, analytics (scores, conversion, latency), callback scheduler and messaging gateway. None of this appears on the customer pages.
 
 The bank, **Aakash Bank**, and all its cards, fees, phone numbers and emails are **fictional**, created for this demo.
 
@@ -101,7 +104,8 @@ flowchart LR
 | --- | --- | --- |
 | `SARVAM_API_KEY` | Yes | Sarvam API |
 | `KV_REST_API_URL`, `KV_REST_API_TOKEN` | Recommended | Upstash Redis. These are added automatically when you connect Upstash in Vercel → Storage |
-| `CRM_PASSCODE` | Optional | Locks the CRM, transcripts and outbox behind a passcode |
+| `CRM_PASSCODE` | Recommended | Locks the whole staff console behind a passcode |
+| `CRON_SECRET` | Optional | If set, the callback dispatcher needs it (also add it as a GitHub Actions secret) |
 | `RESEND_API_KEY`, `RESEND_FROM` | Optional | Sends real emails. Without it, emails are simulated and shown in the outbox |
 
 ### Deploy on Vercel
@@ -140,6 +144,12 @@ lib/store.ts                 Redis storage (memory fallback) and the CRM data mo
 lib/messaging.ts             SMS (simulated) and email
 middleware.ts                Optional staff passcode
 ```
+
+## Voice quality details
+
+- **Numbers and abbreviations** (`lib/speech.ts`): amounts become Indian-system words ("₹1,50,000" → "one lakh fifty thousand rupees"; in Hindi, Marathi and Gujarati "1 लाख 50 हज़ार"), so no number is read digit by digit. Phone numbers, PIN codes and reference numbers are read digit by digit in groups. Only a fixed list of abbreviations (GST, EMI, UPI, OTP, KYC…) is spelled out; PAN, PIN, CIBIL and ordinary words are left alone.
+- **Pauses mid-sentence**: Riya waits 800 ms of silence before answering, and if the customer carries on before her reply is heard, both parts are joined into one message.
+- **Echo**: when the customer seems to interrupt, Riya's voice is lowered first and only stopped once the transcript confirms it was not her own voice coming back through the speakers.
 
 ## Known limits and next steps
 

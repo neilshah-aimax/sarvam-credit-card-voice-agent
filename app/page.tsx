@@ -72,6 +72,7 @@ export default function Home() {
           <a href="#loans">Loans</a>
           <a href="#invest">Deposits</a>
           <a href="#insurance">Insurance</a>
+          <a href="/help">Help and FAQs</a>
         </nav>
         <a className="btn primary" href="/talk">Talk to Riya</a>
       </header>
@@ -165,7 +166,7 @@ export default function Home() {
 
       <footer className="site-foot">
         <p>
-          © Aakash Bank (fictional). Built as a demo of an AI voice agent on Sarvam AI. Customer care 1800-000-1234 (demo number). <a href="/crm">Staff: CRM</a>. *All rates, fees and products on this site are illustrative
+          © Aakash Bank (fictional). Built as a demo of an AI voice agent on Sarvam AI. Customer care 1800-000-1234 (demo number). <a href="/help">Credit card FAQs</a> · <a href="/console">Staff console</a>. *All rates, fees and products on this site are illustrative
           and do not represent any real bank's offers.
         </p>
       </footer>

@@ -9,7 +9,9 @@ export async function GET(_: NextRequest, { params }: { params: { id: string } }
   const app = await db.getApplication(params.id);
   if (!app) return NextResponse.json({ error: "Application not found" }, { status: 404 });
   const card = CARDS.find((c) => c.name === app.card);
-  return NextResponse.json({ application: app, card });
+  // Customer-facing: never send the full mobile number back to the browser.
+  const fields = { ...app.fields, mobile: app.fields.mobile ? app.fields.mobile.replace(/^(\d{2})\d{5}(\d{3})$/, "$1•••••$2") : "" };
+  return NextResponse.json({ application: { ...app, fields }, card });
 }
 
 // Customer submits the pre-filled form. Identity checks are simulated: no PAN or Aadhaar is collected in this demo.
@@ -24,7 +26,8 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     app.kycVerified = true;
     app.updatedAt = new Date().toISOString();
     await db.saveApplication(app);
-    return NextResponse.json({ ok: true, application: app });
+    const fields = { ...app.fields, mobile: app.fields.mobile ? app.fields.mobile.replace(/^(\d{2})\d{5}(\d{3})$/, "$1•••••$2") : "" };
+    return NextResponse.json({ ok: true, application: { ...app, fields } });
   }
   if (app.status === "submitted") return NextResponse.json({ error: "This application is already submitted." }, { status: 400 });
 

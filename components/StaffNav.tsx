@@ -1,15 +1,28 @@
 import { storageMode } from "@/lib/store";
 
-export function StaffNav({ active }: { active: "crm" | "calls" | "inbox" }) {
+export type StaffSection = "console" | "monitor" | "crm" | "calls" | "analytics" | "callbacks" | "inbox";
+
+// Each staff page is one of the systems Riya is connected to on a call.
+export const SYSTEMS: { id: StaffSection; href: string; label: string; what: string }[] = [
+  { id: "console", href: "/console", label: "Overview", what: "Map of everything Riya is connected to" },
+  { id: "monitor", href: "/monitor", label: "Live call monitor", what: "Supervisor view: compliance checks, timings and tool use, turn by turn" },
+  { id: "crm", href: "/crm", label: "CRM database", what: "Customer records and the sales funnel. Riya reads and writes it on every call" },
+  { id: "calls", href: "/calls", label: "Call records", what: "Recordings as transcripts, with post-call analysis" },
+  { id: "analytics", href: "/analytics", label: "Analytics", what: "Customer scores, conversion, response times and compliance trends" },
+  { id: "callbacks", href: "/callbacks", label: "Callback scheduler", what: "Callbacks Riya booked, and their reminders" },
+  { id: "inbox", href: "/inbox", label: "Messaging gateway", what: "SMS and email Riya sent: application, payment and callback links" },
+];
+
+export function StaffNav({ active }: { active: StaffSection }) {
   return (
     <header className="staff-nav">
-      <a className="logo" href="/">Aakash Bank</a>
-      <span className="pill">Staff · demo</span>
+      <a className="logo" href="/console">Aakash Bank</a>
+      <span className="pill">Riya&apos;s connected systems · staff only</span>
       <nav>
-        <a className={active === "crm" ? "on" : ""} href="/crm">CRM</a>
-        <a className={active === "calls" ? "on" : ""} href="/calls">Call transcripts</a>
-        <a className={active === "inbox" ? "on" : ""} href="/inbox">SMS / email outbox</a>
-        <a href="/talk">Talk to Riya</a>
+        {SYSTEMS.map((s) => (
+          <a key={s.id} className={active === s.id ? "on" : ""} href={s.href} title={s.what}>{s.label}</a>
+        ))}
+        <a href="/help" title="The FAQ document Riya answers from">Knowledge base ↗</a>
       </nav>
       {storageMode === "memory" && <span className="warn-pill" title="Add Upstash Redis in Vercel Storage to keep data">Temporary storage</span>}
     </header>

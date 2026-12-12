@@ -72,7 +72,30 @@ export type Call = {
   toolLog: string[];
   analytics?: CallAnalytics;
   applicationId?: string;
+  /** Set when this call is the customer's booked callback */
+  callbackId?: string;
 };
+
+export type Callback = {
+  id: string;
+  customerId: string;
+  callId: string;
+  /** When the customer asked to be called back (ISO, UTC) */
+  dueAt: string;
+  /** As the customer said it, e.g. "tomorrow 6 pm" */
+  requested: string;
+  topic: string;
+  card?: string;
+  language: string;
+  /** The customer asked for a human specialist rather than Riya */
+  specialist?: boolean;
+  status: "scheduled" | "reminder_sent" | "completed" | "cancelled";
+  reminderSentAt?: string;
+  completedCallId?: string;
+  createdAt: string;
+};
+
+export type TurnMetrics = { at: string; stt?: number; llm?: number; ttsFirst?: number; total?: number; lang?: string; merged?: boolean; typed?: boolean };
 
 export type Customer = {
   id: string;
@@ -133,7 +156,7 @@ export type Payment = {
   paidAt?: string;
 };
 
-type Kind = "cust" | "call" | "msg" | "app" | "pay";
+type Kind = "cust" | "call" | "msg" | "app" | "pay" | "cb";
 
 // ---------- backend ----------
 const URL_ = process.env.KV_REST_API_URL ?? process.env.UPSTASH_REDIS_REST_URL;
@@ -239,6 +262,17 @@ export const db = {
   getPayment: (id: string) => get<Payment>("pay", id),
   savePayment: (p: Payment) => put("pay", p.id, p, Date.parse(p.createdAt)),
   listPayments: () => list<Payment>("pay"),
+
+  getMetrics: async (callId: string) => (await getJSON<TurnMetrics[]>(`metrics:${callId}`)) ?? [],
+  addMetrics: async (callId: string, m: TurnMetrics) => {
+    const all = (await getJSON<TurnMetrics[]>(`metrics:${callId}`)) ?? [];
+    all.push(m);
+    await setJSON(`metrics:${callId}`, all.slice(-200));
+  },
+
+  getCallback: (id: string) => get<Callback>("cb", id),
+  saveCallback: (c: Callback) => put("cb", c.id, c, Date.parse(c.createdAt)),
+  listCallbacks: () => list<Callback>("cb"),
 
   // identity lookups
   findCustomerByVisitor: async (visitorId: string) => {

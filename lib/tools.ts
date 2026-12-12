@@ -8,6 +8,7 @@ import { event } from "./compliance.ts";
 import { sendMessage } from "./messaging.ts";
 import { advanceStage, db, mergeCustomers, newId, type Call, type Customer } from "./store.ts";
 import { CONTACT } from "./greetings.ts";
+import { formatIndia, parseIndiaLocal, validateCallbackTime } from "./callbacks.ts";
 
 export type ToolEvent =
   | { kind: "faq"; query: string; hits: string[] }
@@ -153,8 +154,17 @@ export const TOOL_SPECS = [
     type: "function" as const,
     function: {
       name: "schedule_callback",
-      description: "Book a callback from a card specialist (9 AM to 8 PM only) with the customer's consent.",
-      parameters: { type: "object", properties: { preferred_time: { type: "string" }, topic: { type: "string" } }, required: ["preferred_time"] },
+      description: "Book a callback at a time the customer chooses (9 AM to 8 PM India time, up to 30 days ahead), with their consent and a consented mobile number. Use the current India date and time given in the instructions to work out the exact date.",
+      parameters: {
+        type: "object",
+        properties: {
+          when_india: { type: "string", description: "Exact India local date and time, format YYYY-MM-DDTHH:mm, e.g. 2026-12-14T18:00" },
+          as_said: { type: "string", description: "The time in the customer's words, e.g. 'tomorrow at 6 pm'" },
+          topic: { type: "string", description: "What the callback is about, e.g. 'Travel Plus card application'" },
+          with_specialist: { type: "boolean", description: "True if the customer asked for a human specialist" },
+        },
+        required: ["when_india", "topic"],
+      },
     },
   },
   {
@@ -542,18 +552,37 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
   if (name === "schedule_callback") {
     const contact = contactFor(customer, "sms");
     if (!contact) return NEED_CONTACT;
-    const time = String(args.preferred_time ?? "");
-    customer.profile.callback = time;
+    const when = parseIndiaLocal(String(args.when_india ?? ""));
+    if (!when) return JSON.stringify({ ok: false, error: "Give when_india as YYYY-MM-DDTHH:mm in India time, worked out from the current date and time." });
+    const problem = validateCallbackTime(when);
+    if (problem) return JSON.stringify({ ok: false, error: problem });
+    const topic = String(args.topic ?? customer.profile.interested_card ?? "credit cards").slice(0, 120);
+    const cb = {
+      id: newId("CB"),
+      customerId: customer.id,
+      callId: call.id,
+      dueAt: when.toISOString(),
+      requested: String(args.as_said ?? "").slice(0, 80),
+      topic,
+      card: customer.profile.interested_card,
+      language: call.language,
+      specialist: args.with_specialist === true,
+      status: "scheduled" as const,
+      createdAt: new Date().toISOString(),
+    };
+    await db.saveCallback(cb);
+    const label = formatIndia(when);
+    customer.profile.callback = label;
     await sendMessage({
       customerId: customer.id,
       channel: contact.channel,
       to: contact.to,
       kind: "callback",
-      body: `Aakash Bank: Your callback with a card specialist is booked for ${time}. To change it, call ${CONTACT.phone} (${CONTACT.hours}).`,
+      body: `Aakash Bank: Your callback about ${topic} is booked for ${label}. We'll message you then. To change it, call ${CONTACT.phone} (${CONTACT.hours}).`,
     });
     customer.stage = advanceStage(customer.stage, "callback");
-    events.push({ kind: "callback", time });
-    return JSON.stringify({ ok: true, booked_for: time });
+    events.push({ kind: "callback", time: label });
+    return JSON.stringify({ ok: true, booked_for: label, reference: cb.id, note: "Confirm the day and time back to the customer in words." });
   }
 
   if (name === "send_info") {

@@ -1,16 +1,19 @@
 "use client";
 
+// Customer-facing call page. Shows only what a customer should see: the conversation, the
+// application Riya is filling in, and the links sent to them. Compliance checks, timings,
+// scores and tool activity go to the staff console (/console), never to this page.
+
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CARDS } from "@/lib/knowledge";
 import { LANGUAGES, type LangCode } from "@/lib/prompt";
-import { RULES, type RuleStatus } from "@/lib/compliance";
 import { CONTACT } from "@/lib/greetings";
 import { languageOfText } from "@/lib/lang";
 import { splitForSpeech } from "@/lib/text";
+import { toSpeech } from "@/lib/speech";
 import type { ToolEvent } from "@/lib/tools";
-import type { Application, CallAnalytics, ComplianceEvent } from "@/lib/store";
+import type { Application, ComplianceEvent } from "@/lib/store";
 
-// The live application form shown while Riya fills it in on the call.
 const APP_FIELDS: { key: string; label: string; required: boolean }[] = [
   { key: "name", label: "Full name (as on PAN)", required: true },
   { key: "mobile", label: "Mobile", required: true },
@@ -26,9 +29,10 @@ const maskMobile = (m: string) => m.replace(/^(\d{2})\d{5}(\d{3})$/, "$1••�
 
 type Turn = { role: "user" | "assistant"; content: string };
 type Status = "idle" | "loading" | "listening" | "thinking" | "speaking" | "ended" | "error";
-type Metrics = { stt?: number; llm?: number; ttsFirst?: number; total?: number; model?: string };
 type VadInstance = { start: () => void; pause: () => void; destroy: () => void };
 type VadModule = { MicVAD: { new: (o: Record<string, unknown>) => Promise<VadInstance> }; utils: { encodeWAV: (s: Float32Array) => ArrayBuffer } };
+type FollowUp = { key: string; title: string; detail?: string; link?: string; linkText?: string };
+type Pending = { text: string; endAt: number; turn: number; heard: boolean; done: Promise<void> };
 
 declare global {
   interface Window {
@@ -69,45 +73,45 @@ function visitorId() {
   }
 }
 
+/** Share of the words in `heard` that also appear in what Riya just said: high means the mic picked up her own voice. */
+function echoScore(heard: string, said: string) {
+  const words = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").split(/\s+/).filter((w) => w.length > 1);
+  const h = words(heard);
+  if (h.length < 3) return 0;
+  const s = new Set(words(said));
+  return h.filter((w) => s.has(w)).length / h.length;
+}
+
 const STATUS_TEXT: Record<Status, string> = {
   idle: "Choose a language, then tap to start",
   loading: "Connecting…",
   listening: "Listening… speak any time",
-  thinking: "Thinking…",
-  speaking: "Speaking… interrupt any time",
+  thinking: "One moment…",
+  speaking: "Speaking… you can interrupt any time",
   ended: "Call ended",
   error: "Something went wrong",
 };
 
-const ICON: Record<RuleStatus, string> = { pass: "✓", pending: "…", na: "–", alert: "!" };
-
 const SUGGESTIONS = [
-  "My name is Asha. Yes, I'm calling from Mumbai.",
   "I shop online a lot and order food every week.",
   "Main salaried hoon, income 50,000 per month hai.",
   "मला travel साठी lounge असलेलं card हवं आहे.",
   "મારે fuel માટે card જોઈએ છે.",
-  "The annual fee sounds expensive.",
-  "My PAN is ABCDE1234F, do you need it?",
-  "Yes, I'd like to apply. Please send me the link.",
-  "Please send me the payment link for the joining fee.",
-  "I'm not interested.",
+  "What is the late payment fee?",
+  "I'd like to apply now on this call.",
 ];
 
 export default function Talk() {
   const [status, setStatus] = useState<Status>("idle");
   const [lang, setLang] = useState<LangCode>("en-IN");
   const [interestCard, setInterestCard] = useState<string | undefined>();
+  const [callbackId, setCallbackId] = useState<string | undefined>();
+  const [callbackNote, setCallbackNote] = useState<string | null>(null);
   const [turns, setTurns] = useState<Turn[]>([]);
-  const [activity, setActivity] = useState<ToolEvent[]>([]);
-  const [compState, setCompState] = useState<Record<string, RuleStatus>>({});
-  const [compEvents, setCompEvents] = useState<ComplianceEvent[]>([]);
-  const [compOpen, setCompOpen] = useState(true);
-  const [flash, setFlash] = useState<string | null>(null);
+  const [followUps, setFollowUps] = useState<FollowUp[]>([]);
+  const [notice, setNotice] = useState<string | null>(null);
   const [textMode, setTextMode] = useState(false);
-  const [summary, setSummary] = useState<CallAnalytics | null>(null);
-  const [summarising, setSummarising] = useState(false);
-  const [metrics, setMetrics] = useState<Metrics>({});
+  const [ended, setEnded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [text, setText] = useState("");
   const [muted, setMuted] = useState(false);
@@ -125,6 +129,9 @@ export default function Talk() {
   const prefLangRef = useRef<LangCode>("en-IN");
   const curLangRef = useRef<string>("en-IN");
   const speechEndAtRef = useRef(0);
+  const bargedRef = useRef(false);
+  const lastReplyRef = useRef("");
+  const pendingRef = useRef<Pending | null>(null);
   const endingRef = useRef(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
@@ -143,9 +150,23 @@ export default function Talk() {
     }
     const c = q.get("card");
     if (c && CARDS.some((x) => x.id === c)) setInterestCard(c);
-    try {
-      if (localStorage.getItem("aakash_comp_open") === "0") setCompOpen(false);
-    } catch {}
+    const cb = q.get("callback");
+    if (cb && /^CB-[A-Z0-9]+$/.test(cb)) {
+      setCallbackId(cb);
+      fetch(`/api/callbacks/${cb}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (!d?.callback) return;
+          setCallbackNote(`Your scheduled callback${d.callback.topic ? ` about ${d.callback.topic}` : ""}. Tap Start and Riya will pick up where you left off.`);
+          const cl = d.callback.language as LangCode;
+          if (LANGUAGES.some((x) => x.code === cl)) {
+            setLang(cl);
+            prefLangRef.current = cl;
+            curLangRef.current = cl;
+          }
+        })
+        .catch(() => {});
+    }
     void fetch("/api/chat").catch(() => {});
     void fetch("/api/stt").catch(() => {});
     void fetch("/api/tts?warm=1").catch(() => {});
@@ -160,22 +181,16 @@ export default function Talk() {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
   }, [turns]);
 
-  const toggleComp = () => {
-    setCompOpen((o) => {
-      try {
-        localStorage.setItem("aakash_comp_open", o ? "0" : "1");
-      } catch {}
-      return !o;
-    });
-  };
-
   const chooseLang = (l: LangCode) => {
     setLang(l);
     prefLangRef.current = l;
     curLangRef.current = l;
   };
 
-  const addTurn = (t: Turn) => setTurns((ts) => [...ts, t]);
+  const report = (m: Record<string, unknown>) => {
+    if (!callIdRef.current) return;
+    void fetch("/api/call/metrics", { method: "POST", body: JSON.stringify({ callId: callIdRef.current, m }), keepalive: true }).catch(() => {});
+  };
 
   const stopAudio = () => {
     for (const a of audiosRef.current) {
@@ -184,6 +199,9 @@ export default function Talk() {
       a.load();
     }
     audiosRef.current = [];
+  };
+  const duck = (on: boolean) => {
+    for (const a of audiosRef.current) a.volume = on ? 0.2 : 1;
   };
 
   const playAudio = (a: HTMLAudioElement, myTurn: number, onStart: () => void) =>
@@ -197,9 +215,11 @@ export default function Talk() {
       a.play().catch(done);
     });
 
-  const speak = useCallback(async (reply: string, myTurn: number, t0?: number) => {
-    const chunks = splitForSpeech(reply);
+  const speak = useCallback(async (reply: string, myTurn: number, timing?: { t0: number; stt?: number; llm?: number; merged?: boolean; typed?: boolean }) => {
     const hint = curLangRef.current;
+    lastReplyRef.current = reply;
+    // Numbers, phone numbers, reference IDs and abbreviations are rewritten so the voice reads them correctly.
+    const chunks = splitForSpeech(toSpeech(reply, hint));
     const requestedAt = Date.now();
     const audios = chunks.map((chunk) => {
       const a = new Audio();
@@ -215,8 +235,11 @@ export default function Talk() {
         setS("speaking");
         if (first) {
           first = false;
-          const now = Date.now();
-          setMetrics((m) => ({ ...m, ttsFirst: now - requestedAt, total: t0 ? now - t0 : m.total }));
+          if (pendingRef.current?.turn === myTurn) pendingRef.current.heard = true;
+          if (timing) {
+            const now = Date.now();
+            report({ stt: timing.stt, llm: timing.llm, ttsFirst: now - requestedAt, total: now - timing.t0, lang: hint, merged: timing.merged, typed: timing.typed });
+          }
         }
       });
     }
@@ -239,31 +262,41 @@ export default function Talk() {
     vadRef.current?.destroy();
     vadRef.current = null;
     setS("ended");
-    setSummarising(true);
-    try {
-      const r = await fetch("/api/call/end", { method: "POST", body: JSON.stringify({ callId: callIdRef.current }) });
-      const d = await r.json();
-      if (d.analytics) setSummary(d.analytics);
-    } catch {}
-    setSummarising(false);
+    setEnded(true);
+    // Analytics run for staff in the background; the customer only sees a thank-you.
+    void fetch("/api/call/end", { method: "POST", body: JSON.stringify({ callId: callIdRef.current }), keepalive: true }).catch(() => {});
   }, []);
 
+  const addFollowUps = (events: ToolEvent[]) => {
+    const add: FollowUp[] = [];
+    for (const e of events) {
+      if (e.kind === "application") add.push({ key: `app-${e.id}`, title: "Application link sent", detail: `By ${e.channel.toUpperCase()}`, link: e.link, linkText: "Open application" });
+      if (e.kind === "payment") add.push({ key: `pay-${e.id}`, title: `Payment link for ₹${e.amount.toLocaleString("en-IN")}`, detail: `By ${e.channel.toUpperCase()}`, link: e.link, linkText: "Pay securely" });
+      if (e.kind === "callback") add.push({ key: `cb-${e.time}`, title: "Callback booked", detail: e.time });
+      if (e.kind === "info") add.push({ key: `info-${e.card}`, title: "Card details sent", detail: e.card });
+      if (e.kind === "live_application" && e.status === "submitted") add.push({ key: `sub-${e.id}`, title: "Application submitted", detail: `Reference ${e.id}`, link: `/apply/${e.id}`, linkText: "View" });
+    }
+    if (add.length) setFollowUps((f) => [...f.filter((x) => !add.some((a) => a.key === x.key)), ...add]);
+  };
+
   const respond = useCallback(
-    async (message: string, myTurn: number, t0: number) => {
+    async (message: string, myTurn: number, timing: { t0: number; stt?: number; merged?: boolean; typed?: boolean; previousText?: string }) => {
       setS("thinking");
+      const sentAt = Date.now();
       const r = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ callId: callIdRef.current, message, currentLanguage: curLangRef.current }),
+        body: JSON.stringify({ callId: callIdRef.current, message, currentLanguage: curLangRef.current, mergeWithPrevious: !!timing.merged, previousText: timing.previousText }),
       });
       const data = await r.json().catch(() => ({ error: "Bad response" }));
+      const llm = Date.now() - sentAt;
       if (myTurn !== turnIdRef.current) return;
       if (!r.ok) {
-        setError(data.error ?? "The assistant is unavailable.");
+        setError(data.error ?? "Riya is unavailable right now. Please try again.");
         setS(vadRef.current ? "listening" : "idle");
         return;
       }
-      // Show the customer's words as stored (restricted data masked).
+      // Show the customer's words as stored (restricted numbers masked).
       setTurns((ts) => {
         const copy = [...ts];
         for (let i = copy.length - 1; i >= 0; i--)
@@ -273,16 +306,10 @@ export default function Talk() {
           }
         return [...copy, { role: "assistant", content: data.reply }];
       });
-      setMetrics((m) => ({ ...m, llm: data.ms, model: data.model }));
-      if (data.events?.length) setActivity((a) => [...a, ...data.events]);
-      if (data.compliance) {
-        setCompState(data.compliance.state);
-        setCompEvents(data.compliance.events);
-      }
-      if (data.newCompliance?.length) {
-        const titles = Array.from(new Set(data.newCompliance.map((e: ComplianceEvent) => e.title)));
-        setFlash(`${titles.join("; ")}. Caught and handled; details in the compliance monitor.`);
-        setTimeout(() => setFlash(null), 9000);
+      if (data.events?.length) addFollowUps(data.events);
+      if ((data.newCompliance as ComplianceEvent[] | undefined)?.some((e) => e.rule === "no_sensitive_data" && /Customer started sharing/.test(e.detail))) {
+        setNotice("For your safety, we removed the number you shared from the record. Please never share PAN, Aadhaar, OTP, CVV or card numbers on a call.");
+        setTimeout(() => setNotice(null), 12000);
       }
       if (data.customer) setWho({ name: data.customer.name, city: data.customer.city });
       if (data.application && data.application.status !== "sent") {
@@ -295,7 +322,7 @@ export default function Talk() {
           return data.application;
         });
       }
-      await speak(data.reply, myTurn, t0);
+      await speak(data.reply, myTurn, { ...timing, llm });
       if (data.ended && myTurn === turnIdRef.current) await endCall();
     },
     [speak, endCall],
@@ -304,8 +331,9 @@ export default function Talk() {
   const startCall = useCallback(
     async (withMic: boolean) => {
       setError(null);
-      setSummary(null);
+      setEnded(false);
       setLiveApp(null);
+      setFollowUps([]);
       setTextMode(!withMic);
       endingRef.current = false;
       setS("loading");
@@ -317,20 +345,21 @@ export default function Talk() {
             model: "v5",
             baseAssetPath: "/vad/",
             onnxWASMBasePath: "/vad/",
-            positiveSpeechThreshold: 0.6,
+            positiveSpeechThreshold: 0.65,
             negativeSpeechThreshold: 0.4,
-            minSpeechMs: 250,
-            redemptionMs: 550,
+            minSpeechMs: 350,
+            // How long a pause must last before Riya treats it as the end of your turn.
+            // Long enough that a short pause mid-sentence does not cut you off.
+            redemptionMs: 800,
             preSpeechPadMs: 300,
             getStream: () =>
               navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } }),
             onSpeechRealStart: () => {
               if (mutedRef.current) return;
-              if (statusRef.current === "speaking") {
-                turnIdRef.current++;
-                stopAudio();
-                setS("listening");
-              }
+              // Lower Riya's voice straight away; stop it only once we know this was the customer
+              // speaking and not the speakers echoing her.
+              bargedRef.current = statusRef.current === "speaking";
+              if (bargedRef.current) duck(true);
             },
             onSpeechEnd: (audio: Float32Array) => {
               speechEndAtRef.current = Date.now();
@@ -342,16 +371,14 @@ export default function Talk() {
         const r = await fetch("/api/call/start", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ visitorId: visitorId(), language: prefLangRef.current, hour: new Date().getHours(), interestCard }),
+          body: JSON.stringify({ visitorId: visitorId(), language: prefLangRef.current, hour: new Date().getHours(), interestCard, callbackId }),
         });
         const d = await r.json();
         if (!r.ok) throw new Error(d.error ?? "Could not start the call");
         callIdRef.current = d.callId;
         if (d.returningName) setWho({ name: d.returningName });
         setTurns([{ role: "assistant", content: d.greeting }]);
-        setActivity([]);
-        setCompEvents([]);
-        setCompState({ ai_disclosure: "pass", recording_notice: "pass", calling_hours: "na" });
+        setCallbackNote(null);
         curLangRef.current = prefLangRef.current;
         vadRef.current?.start();
         const myTurn = ++turnIdRef.current;
@@ -363,41 +390,82 @@ export default function Talk() {
         return false;
       }
     },
-    [interestCard, speak],
+    [interestCard, callbackId, speak],
   );
 
+  // Transcription starts as soon as each utterance ends, but results are handled strictly in the
+  // order they were spoken, so a sentence split by a pause is never lost or reordered.
+  const chainRef = useRef<Promise<void>>(Promise.resolve());
   const handleUtterance = useCallback(
     async (audio: Float32Array) => {
       const vadMod = vadModRef.current;
       if (!vadMod || mutedRef.current || statusRef.current === "ended") return;
-      if (audio.length < 16000 * 0.35) return;
+      const barged = bargedRef.current;
+      bargedRef.current = false;
+      if (audio.length < 16000 * 0.35) {
+        if (barged) duck(false);
+        return;
+      }
       const t0 = speechEndAtRef.current || Date.now();
-      const myTurn = ++turnIdRef.current;
-      setS("thinking");
-      try {
-        const form = new FormData();
-        form.append("audio", new Blob([vadMod.utils.encodeWAV(audio)], { type: "audio/wav" }), "utterance.wav");
-        const r = await fetch("/api/stt", { method: "POST", body: form });
-        const data = await r.json();
-        if (myTurn !== turnIdRef.current) return;
-        if (!r.ok) throw new Error(data.error ?? "Speech-to-text failed");
-        setMetrics((m) => ({ ...m, stt: data.ms }));
-        const transcript = (data.transcript ?? "").trim();
-        if (!transcript) {
-          setS("listening");
+      const form = new FormData();
+      form.append("audio", new Blob([vadMod.utils.encodeWAV(audio)], { type: "audio/wav" }), "utterance.wav");
+      const sttStart = Date.now();
+      const sttResult = fetch("/api/stt", { method: "POST", body: form })
+        .then(async (r) => ({ ok: r.ok, data: await r.json(), stt: Date.now() - sttStart }))
+        .catch((e) => ({ ok: false, data: { error: (e as Error).message }, stt: Date.now() - sttStart }));
+
+      chainRef.current = chainRef.current.then(async () => {
+        const { ok, data, stt } = await sttResult;
+        if (statusRef.current === "ended") return;
+        if (!ok) {
+          if (barged) duck(false);
+          setError(data.error ?? "Speech-to-text failed");
           return;
         }
+        const transcript = String(data.transcript ?? "").trim();
+        // Ignore silence, noise, and the microphone picking up Riya's own voice.
+        if (!transcript || (barged && echoScore(transcript, lastReplyRef.current) >= 0.6)) {
+          if (barged) duck(false);
+          return;
+        }
+        // If the previous thing the customer said has not been answered aloud yet and they carried
+        // on within a few seconds, treat both as one sentence (they had only paused).
+        const prev = pendingRef.current;
+        const merged = !!prev && !prev.heard && t0 - prev.endAt < 6000;
+        const myTurn = ++turnIdRef.current;
+        stopAudio();
+        setS("thinking");
+        setError(null);
         const detected = data.language && SUPPORTED.has(data.language) ? data.language : undefined;
         curLangRef.current = detected ?? languageOfText(transcript, prefLangRef.current);
-        stopAudio();
-        setError(null);
-        addTurn({ role: "user", content: transcript });
-        await respond(transcript, myTurn, t0);
-      } catch (e) {
-        if (myTurn !== turnIdRef.current) return;
-        setError((e as Error).message);
-        setS("listening");
-      }
+        let done!: () => void;
+        const finished = new Promise<void>((res) => (done = res));
+        const text = merged ? `${prev!.text} ${transcript}` : transcript;
+        pendingRef.current = { text, endAt: t0, turn: myTurn, heard: false, done: finished };
+        setTurns((ts) => {
+          const copy = [...ts];
+          if (merged) {
+            if (copy[copy.length - 1]?.role === "assistant" && copy[copy.length - 2]?.role === "user") copy.splice(copy.length - 2, 2);
+            else if (copy[copy.length - 1]?.role === "user") copy.pop();
+          }
+          return [...copy, { role: "user", content: text }];
+        });
+        // Not awaited, so the next utterance can be handled (and merged) while this one is answered.
+        void (async () => {
+          try {
+            if (merged) await prev!.done; // the earlier request must finish before the server replaces it
+            if (myTurn !== turnIdRef.current) return;
+            await respond(transcript, myTurn, { t0, stt, merged, previousText: merged ? prev!.text : undefined });
+          } catch (e) {
+            if (myTurn === turnIdRef.current) {
+              setError((e as Error).message);
+              setS(vadRef.current ? "listening" : "idle");
+            }
+          } finally {
+            done();
+          }
+        })();
+      });
     },
     [respond],
   );
@@ -405,7 +473,7 @@ export default function Talk() {
   handleUtteranceRef.current = handleUtterance;
 
   const sendText = async (content: string) => {
-    if (statusRef.current === "ended" || !callIdRef.current) {
+    if (statusRef.current === "ended" || !callIdRef.current || endingRef.current) {
       const ok = await startCall(false);
       if (!ok) return;
     }
@@ -413,8 +481,9 @@ export default function Talk() {
     stopAudio();
     setError(null);
     curLangRef.current = languageOfText(content, prefLangRef.current);
-    addTurn({ role: "user", content });
-    await respond(content, myTurn, Date.now());
+    setTurns((ts) => [...ts, { role: "user", content }]);
+    pendingRef.current = null;
+    await respond(content, myTurn, { t0: Date.now(), typed: true });
   };
 
   const toggleMute = () => {
@@ -424,8 +493,6 @@ export default function Talk() {
 
   const live = !["idle", "error", "ended"].includes(status);
   const cardName = CARDS.find((c) => c.id === interestCard)?.name;
-  const alerts = RULES.filter((r) => compState[r.id] === "alert").length;
-  const prevented = compEvents.filter((e) => e.severity !== "info").length;
 
   return (
     <main className="wrap">
@@ -435,9 +502,10 @@ export default function Talk() {
         <h1>Talk to Riya, our AI credit card assistant</h1>
         <p className="sub">
           Riya is an AI assistant, not a human. Calls are recorded and transcribed for quality and compliance. Speak in English, Hindi, Marathi or Gujarati,
-          or mix them.
+          or mix them. You can ask for a human specialist at any time.
         </p>
         {cardName && <div className="interest">You came from: <b>{cardName}</b></div>}
+        {callbackNote && <div className="interest">{callbackNote}</div>}
       </header>
 
       <section className="grid">
@@ -468,7 +536,7 @@ export default function Talk() {
             )}
           </div>
           {error && <div className="error">{error}</div>}
-          {flash && <div className="flash">⚠ Compliance check: {flash}</div>}
+          {notice && <div className="flash">🔒 {notice}</div>}
 
           <div className="transcript" ref={scrollRef}>
             {turns.length === 0 && <p className="muted">The conversation will appear here.</p>}
@@ -494,21 +562,20 @@ export default function Talk() {
             <button className="btn" type="submit">Send</button>
           </form>
 
-          {(summarising || summary) && (
+          {ended && (
             <div className="panel summary">
-              <h3>Call summary</h3>
-              {summarising && <p className="muted small">Analysing the call…</p>}
-              {summary && (
-                <>
-                  <p>{summary.summary}</p>
-                  <div className="scores">
-                    <div><span>Sentiment</span><b>{summary.sentiment}/100</b><i style={{ width: `${summary.sentiment}%` }} /></div>
-                    <div><span>Willingness to buy</span><b>{summary.willingness}/100</b><i style={{ width: `${summary.willingness}%` }} /></div>
-                  </div>
-                  {summary.nextStep && <p className="small"><b>Next step:</b> {summary.nextStep}</p>}
-                  <p className="small"><a href="/crm">Open the CRM</a> · <a href="/calls">All transcripts</a> · <a href="/inbox">Messages sent</a></p>
-                </>
+              <h3>Thank you for calling Aakash Bank</h3>
+              {followUps.length ? <p>Here is what happens next:</p> : <p>We hope Riya was helpful. You can call again any time.</p>}
+              {followUps.length > 0 && (
+                <ul className="plain">
+                  {followUps.map((f) => (
+                    <li key={f.key}>
+                      <b>{f.title}</b>{f.detail ? ` · ${f.detail}` : ""} {f.link && <a href={f.link} target="_blank">{f.linkText ?? "Open"} →</a>}
+                    </li>
+                  ))}
+                </ul>
               )}
+              <p className="small">Questions? Call {CONTACT.phone} ({CONTACT.hours}) or see our <a href="/help">credit card FAQs</a>.</p>
             </div>
           )}
         </div>
@@ -517,9 +584,9 @@ export default function Talk() {
           {liveApp && (
             <div className={`panel liveapp ${liveApp.status}`}>
               <div className="la-head">
-                <h3>Live application · {liveApp.card.replace("Aakash ", "")}</h3>
+                <h3>Your application · {liveApp.card.replace("Aakash ", "")}</h3>
                 <span className={`badge ${liveApp.status === "submitted" ? "good" : "warn"}`}>
-                  {liveApp.status === "submitted" ? "Submitted on call" : "Riya is filling this in"}
+                  {liveApp.status === "submitted" ? "Submitted" : "Riya is filling this in"}
                 </span>
               </div>
               {liveApp.status === "draft" && (
@@ -549,86 +616,25 @@ export default function Talk() {
               </div>
               <p className="muted small">
                 Reference {liveApp.id}
-                {liveApp.status === "submitted" ? " · submitted with your recorded yes after the details and fees were read back." : " · say any correction and Riya will update it."}{" "}
+                {liveApp.status === "submitted" ? " · submitted with your recorded consent." : " · just say any correction and Riya will update it."}{" "}
                 <a href={`/apply/${liveApp.id}`} target="_blank">Open form</a>
               </p>
             </div>
           )}
-          <div className={`panel comp ${alerts ? "has-alert" : ""}`}>
-            <button className="comp-head" onClick={toggleComp} aria-expanded={compOpen}>
-              <span>
-                <b>Compliance monitor</b>{" "}
-                <span className={`badge ${alerts ? "bad" : "good"}`}>{alerts ? `${alerts} alert${alerts > 1 ? "s" : ""}` : "All clear"}</span>
-                {prevented > 0 && <span className="badge warn">{prevented} prevented</span>}
-              </span>
-              <span>{compOpen ? "▾" : "▸"}</span>
-            </button>
-            {compOpen && (
-              <>
-                <p className="muted small">Live checks against Indian rules on every turn. Replies are checked before they are spoken.</p>
-                <ul className="rules">
-                  {RULES.map((r) => {
-                    const st = compState[r.id] ?? (live ? "pending" : "pending");
-                    return (
-                      <li key={r.id} className={`rule ${st}`} title={`${r.what}\nSource: ${r.source}`}>
-                        <span className="ri">{ICON[st]}</span>
-                        <span>
-                          {r.title}
-                          <small>{r.source}</small>
-                        </span>
-                      </li>
-                    );
-                  })}
-                </ul>
-                {compEvents.length > 0 && (
-                  <>
-                    <h4>Events</h4>
-                    <ul className="cevents">
-                      {compEvents.map((e, i) => (
-                        <li key={i} className={e.severity}>
-                          <b>{e.severity === "prevented" ? "Prevented" : e.severity === "breach" ? "Breach" : "Note"}:</b> {e.detail} <i>{e.action}</i>
-                        </li>
-                      ))}
-                    </ul>
-                  </>
-                )}
-                <p className="muted small">Simplified demo checks, not legal advice.</p>
-              </>
-            )}
-          </div>
 
           <div className="panel">
-            <h3>Follow-ups and agent activity</h3>
-            {activity.length === 0 && <p className="muted small">Card recommendations, knowledge-base searches, applications, payment links and callbacks show up here.</p>}
-            <ul className="activity">
-              {activity.map((e, i) => (
-                <li key={i}>
-                  {e.kind === "faq" && (<><b>Searched FAQ:</b> “{e.query}”</>)}
-                  {e.kind === "recommend" && (<><b>Recommended:</b> {e.cards.join(", ") || "no eligible card"}</>)}
-                  {e.kind === "profile" && (<><b>Saved:</b> {Object.keys(e.fields).filter((k) => k !== "contact_consent").join(", ") || "consent"}</>)}
-                  {e.kind === "application" && (<><b>Application sent</b> by {e.channel.toUpperCase()} · <a href={e.link} target="_blank">open form</a></>)}
-                  {e.kind === "payment" && (<><b>Payment link sent</b> (₹{e.amount.toLocaleString("en-IN")}) · <a href={e.link} target="_blank">open</a></>)}
-                  {e.kind === "callback" && (<><b>Callback booked:</b> {e.time}</>)}
-                  {e.kind === "info" && (<><b>Card details sent:</b> {e.card}</>)}
-                  {e.kind === "end" && (<><b>Call closed</b></>)}
-                  {e.kind === "live_application" && (<><b>{e.status === "submitted" ? "Application submitted on call" : e.changed.length ? `Application: filled ${e.changed.join(", ").replace(/_/g, " ")}` : "Live application opened"}</b></>)}
-                </li>
-              ))}
-            </ul>
-            {activity.some((e) => ["application", "payment", "callback", "info"].includes(e.kind) || (e.kind === "live_application" && e.status === "submitted")) && (
-              <p className="small"><a href="/inbox" target="_blank">See the SMS/email in the demo inbox →</a></p>
+            <h3>Sent to you</h3>
+            {followUps.length === 0 ? (
+              <p className="muted small">Application links, payment links and callback confirmations Riya sends you will appear here.</p>
+            ) : (
+              <ul className="activity">
+                {followUps.map((f) => (
+                  <li key={f.key}>
+                    <b>{f.title}</b>{f.detail ? ` · ${f.detail}` : ""} {f.link && <a href={f.link} target="_blank">{f.linkText ?? "Open"}</a>}
+                  </li>
+                ))}
+              </ul>
             )}
-          </div>
-
-          <div className="panel">
-            <h3>Last turn latency</h3>
-            <div className="metrics">
-              <div><span>Speech-to-text</span><b>{metrics.stt ? `${metrics.stt} ms` : "–"}</b></div>
-              <div><span>LLM + tools + checks</span><b>{metrics.llm ? `${metrics.llm} ms` : "–"}</b></div>
-              <div><span>First audio (streamed)</span><b>{metrics.ttsFirst ? `${metrics.ttsFirst} ms` : "–"}</b></div>
-              <div><span>You stop → agent speaks</span><b>{metrics.total ? `${(metrics.total / 1000).toFixed(1)} s` : "–"}</b></div>
-            </div>
-            {metrics.model && <p className="muted small">Model: {metrics.model}</p>}
           </div>
 
           <div className="panel">
@@ -640,10 +646,16 @@ export default function Talk() {
             </ul>
           </div>
 
-          <p className="muted small">
-            Customer care: {CONTACT.phone} ({CONTACT.hours}) · {CONTACT.email}. Demo only: Aakash Bank and its cards are fictional; please don&apos;t share real personal
-            details. Staff view: <a href="/crm">CRM</a>.
-          </p>
+          <div className="panel">
+            <h3>Good to know</h3>
+            <ul className="plain small">
+              <li>Riya will never ask for your PAN, Aadhaar, OTP, CVV, PIN or card number.</li>
+              <li>Say &quot;I&apos;d like to speak to a person&quot; any time to arrange a specialist callback.</li>
+              <li>Answers come from our <a href="/help">credit card FAQs</a>.</li>
+              <li>Customer care: {CONTACT.phone} ({CONTACT.hours}) · {CONTACT.email}</li>
+            </ul>
+          </div>
+          <p className="muted small">Demo only: Aakash Bank and its cards are fictional. Please don&apos;t share real personal details.</p>
         </aside>
       </section>
     </main>

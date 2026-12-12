@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
-// Optional passcode for staff screens (CRM, call transcripts). Set CRM_PASSCODE in Vercel to turn it on.
+// Optional passcode for staff screens (everything in the staff console). Set CRM_PASSCODE in Vercel to turn it on.
 export function middleware(req: NextRequest) {
   const code = process.env.CRM_PASSCODE;
   if (!code) return NextResponse.next();
@@ -10,4 +10,4 @@ export function middleware(req: NextRequest) {
   return NextResponse.redirect(url);
 }
 
-export const config = { matcher: ["/crm/:path*", "/calls/:path*", "/inbox/:path*"] };
+export const config = { matcher: ["/console/:path*", "/monitor/:path*", "/crm/:path*", "/calls/:path*", "/analytics/:path*", "/callbacks/:path*", "/inbox/:path*", "/api/monitor/:path*"] };

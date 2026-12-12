@@ -42,25 +42,62 @@ TRANSCRIPT:
 ${transcript}`;
 
   let parsed: Record<string, unknown> | null = null;
-  try {
-    const { message } = await callLLM([{ role: "user", content: prompt }], { tools: false, maxTokens: 900, temperature: 0.1 });
-    parsed = extractJSON(message.content ?? "");
-  } catch (e) {
-    console.error("analytics failed", e);
+  // Two tries: the second with a shorter transcript, in case the first reply was cut off or not valid JSON.
+  for (const limit of [12000, 5000]) {
+    try {
+      const p = limit === 12000 ? prompt : prompt.replace(transcript, transcript.slice(-limit));
+      const { message } = await callLLM([{ role: "user", content: p }], { tools: false, maxTokens: 1600, temperature: 0.1 });
+      parsed = extractJSON(message.content ?? "");
+      if (parsed) break;
+    } catch (e) {
+      console.error("analytics failed", e);
+    }
   }
+
+  // Facts we know for certain from what Riya actually did on the call. These override the model.
+  const log = call.toolLog.join(" ");
+  const did = (t: string) => log.includes(`${t}(`);
   const userTurns = call.transcript.filter((t) => t.role === "user").length;
-  const fallbackStage: Stage = userTurns === 0 ? "new" : "engaged";
-  const stage = STAGE_IDS.includes(parsed?.stage as Stage) ? (parsed!.stage as Stage) : fallbackStage;
+  const declined = call.transcript.filter((t) => t.role === "user" && /not interested|no thanks|don't call|नहीं चाहिए|नको|નથી જોઈતું/i.test(t.content)).length >= 2;
+  const factStage: Stage = did("submit_application")
+    ? "application_submitted"
+    : did("create_application")
+      ? "application_sent"
+      : did("schedule_callback")
+        ? "callback"
+        : declined
+          ? "not_interested"
+          : did("recommend_cards") || did("start_application")
+            ? "interested"
+            : userTurns
+              ? "engaged"
+              : "new";
+  const modelStage = STAGE_IDS.includes(parsed?.stage as Stage) ? (parsed!.stage as Stage) : factStage;
+  const stage = factStage === "not_interested" ? factStage : STAGE_RANK[modelStage] > STAGE_RANK[factStage] ? modelStage : factStage;
+  const outcomes = [
+    did("submit_application") && "Application submitted on the call",
+    did("create_application") && "Application link sent",
+    did("send_payment_link") && "Payment link sent",
+    did("schedule_callback") && "Callback booked",
+    did("send_info") && "Card details sent",
+    declined && "Not interested",
+  ].filter(Boolean) as string[];
+  const cardsFromTools = Array.from(new Set((log.match(/Aakash [A-Za-z ]+? Card/g) ?? []).map((c) => c.trim())));
+  // Fallback scores if the model gave none, based on how far the customer went.
+  const base: Record<string, [number, number]> = {
+    application_submitted: [78, 88], application_sent: [72, 75], callback: [62, 55], interested: [60, 50], engaged: [55, 30], not_interested: [40, 8], new: [50, 0],
+  };
+  const [s0, w0] = base[factStage] ?? [50, 30];
   const analytics: CallAnalytics = {
-    summary: String(parsed?.summary ?? (userTurns ? "Customer spoke with Riya about credit cards." : "Call ended before the customer spoke.")),
-    sentiment: clamp(parsed?.sentiment, 50),
-    willingness: clamp(parsed?.willingness, userTurns ? 30 : 0),
+    summary: String(parsed?.summary ?? (userTurns ? `Customer discussed credit cards with Riya. ${outcomes.join("; ") || "No action taken"}.` : "Call ended before the customer spoke.")),
+    sentiment: clamp(parsed?.sentiment, s0),
+    willingness: Math.max(clamp(parsed?.willingness, w0), did("submit_application") ? 80 : 0),
     stage,
-    productsDiscussed: Array.isArray(parsed?.products) ? (parsed!.products as unknown[]).map(String) : [],
+    productsDiscussed: Array.isArray(parsed?.products) && (parsed!.products as unknown[]).length ? (parsed!.products as unknown[]).map(String) : cardsFromTools,
     objections: Array.isArray(parsed?.objections) ? (parsed!.objections as unknown[]).map(String) : [],
-    nextStep: String(parsed?.next_step ?? ""),
+    nextStep: String(parsed?.next_step ?? (did("submit_application") ? "Customer to complete DigiLocker verification" : "")),
     keyFacts: (parsed?.key_facts && typeof parsed.key_facts === "object" ? Object.fromEntries(Object.entries(parsed.key_facts as object).map(([k, v]) => [k, String(v)])) : {}) as Record<string, string>,
-    outcome: String(parsed?.outcome ?? ""),
+    outcome: outcomes.join("; ") || String(parsed?.outcome ?? ""),
   };
   return { analytics, accountSummary: String(parsed?.account_summary ?? customer.accountSummary ?? analytics.summary) };
 }

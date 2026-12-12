@@ -230,3 +230,28 @@ table.crm a { color: var(--accent); text-decoration: none; }
 .la-fields dd { margin: 2px 0 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
 .la-kyc { display: flex; gap: 10px; align-items: center; justify-content: space-between; border-top: 1px solid var(--line); padding-top: 10px; margin-top: 4px; flex-wrap: wrap; }
 .la-kyc p { margin: 2px 0 0; }
+
+/* ---------- help / FAQ page ---------- */
+.help { max-width: 980px; display: flex; flex-direction: column; gap: 16px; }
+.help h2 { margin: 0 0 10px; font-size: 20px; }
+.faq-search { width: 100%; border: 1px solid var(--line); border-radius: 10px; padding: 11px 13px; font-size: 15px; margin-bottom: 10px; }
+.faq-cats { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.faq-group h3 { margin: 18px 0 6px; font-size: 15px; color: var(--accent); }
+.faq-group details { border-bottom: 1px solid var(--line); padding: 10px 2px; }
+.faq-group summary { cursor: pointer; font-weight: 600; }
+.faq-group details p { margin: 8px 0 2px; line-height: 1.55; color: #374151; }
+
+/* ---------- staff console ---------- */
+.stack { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; counter-reset: step; }
+.stack li { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; background: #fff; position: relative; padding-left: 38px; counter-increment: step; }
+.stack li::before { content: counter(step); position: absolute; left: 10px; top: 10px; width: 20px; height: 20px; border-radius: 50%; background: #eef2ff; color: var(--accent); font-size: 12px; font-weight: 700; display: grid; place-items: center; }
+.stack li.model { border-left: 3px solid #7c3aed; }
+.stack li.guard { border-left: 3px solid #ea580c; }
+.stack li.data { border-left: 3px solid var(--accent); }
+.stack span { font-size: 13px; }
+.stack small { color: var(--muted); font-size: 12px; line-height: 1.4; }
+.sys-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+.sys { text-decoration: none; color: inherit; display: flex; flex-direction: column; gap: 4px; transition: border-color 0.2s; }
+.sys:hover { border-color: var(--accent); }
+.sys em { font-style: normal; font-weight: 700; color: var(--accent); margin-top: 4px; }
+.staff-nav nav { flex-wrap: wrap; }
