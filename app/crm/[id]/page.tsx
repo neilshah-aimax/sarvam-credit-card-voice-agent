@@ -31,14 +31,14 @@ export default async function CustomerPage({ params }: { params: { id: string } 
               <span>Avg sentiment</span><b><Score value={c.avgSentiment} /></b>
               <span>Avg willingness</span><b><Score value={c.avgWillingness} /></b>
               {Object.entries(c.profile).map(([k, v]) => (
-                <Fragment key={k}><span>{k.replace(/_/g, " ")}</span><b>{v}</b></Fragment>
+                <Fragment key={k}><span>{k.replace(/_/g, " ")}</span><b>{/^\d{4}-\d{2}-\d{2}T/.test(String(v)) ? `Given ${fmtDate(String(v))}` : v}</b></Fragment>
               ))}
             </div>
           </section>
           <section className="panel">
             <h3>Follow-ups</h3>
             <ul className="plain">
-              {mine.apps.map((a) => (<li key={a.id}>Application <a href={`/apply/${a.id}`}>{a.id}</a> · {a.card} · <b>{a.status}</b></li>))}
+              {mine.apps.map((a) => (<li key={a.id}>Application <a href={`/apply/${a.id}`}>{a.id}</a> · {a.card} · <b>{a.status === "draft" ? "being filled on call" : a.status}</b>{a.submittedVia ? ` (on ${a.submittedVia === "call" ? "the call" : "the form"})` : ""}{a.status === "submitted" ? (a.kycVerified ? " · ID verified" : " · ID check pending") : ""}</li>))}
               {mine.pays.map((p) => (<li key={p.id}>Payment <a href={`/pay/${p.id}`}>{p.id}</a> · ₹{p.amount.toLocaleString("en-IN")} · <b>{p.status}</b></li>))}
               {mine.msgs.map((m) => (<li key={m.id}>{m.channel.toUpperCase()} ({m.delivered}) · {m.kind} · {fmtDate(m.createdAt)}</li>))}
               {!mine.apps.length && !mine.pays.length && !mine.msgs.length && <li className="muted">None yet</li>}

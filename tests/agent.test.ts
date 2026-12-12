@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { search } from "../lib/retrieval.ts";
-import { recommendCards } from "../lib/tools.ts";
+import { recommendCards, missingFields } from "../lib/tools.ts";
 import { splitForSpeech } from "../lib/text.ts";
 import { cleanForSpeech } from "../lib/sarvam.ts";
 import { ttsLanguageFor, languageOfText } from "../lib/lang.ts";
@@ -82,4 +82,14 @@ test("funnel stage only moves forward", () => {
 test("speech helpers", () => {
   assert.equal(cleanForSpeech("<think>x</think> **Hello** there"), "Hello there");
   assert.ok(splitForSpeech("Hi. This is a much longer second sentence about annual fees and waivers that goes on. Third one?").length >= 2);
+});
+
+test("live application: required fields and allowed questions", () => {
+  assert.deepEqual(missingFields({ name: "Neil", mobile: "9876543210", city: "Mumbai" }), ["address_line", "pincode", "employment", "income_range"]);
+  const ctx = { declines: 0, pitchingCard: false };
+  assert.equal(checkAgentReply("May I have your PIN code, please?", ctx).length, 0);
+  assert.equal(checkAgentReply("Could you tell me your full name as it appears on your PAN card?", ctx).length, 0);
+  assert.equal(checkAgentReply("कृपया अपना पिन कोड बताइए?", ctx).length, 0);
+  assert.equal(checkAgentReply("Please share your ATM PIN.", ctx)[0]?.rule, "no_sensitive_data");
+  assert.equal(checkAgentReply("कृपया अपना पिन बताइए?", ctx)[0]?.rule, "no_sensitive_data");
 });

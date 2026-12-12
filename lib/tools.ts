@@ -14,6 +14,7 @@ export type ToolEvent =
   | { kind: "recommend"; profile: Record<string, unknown>; cards: string[] }
   | { kind: "profile"; fields: Record<string, string> }
   | { kind: "application"; id: string; card: string; link: string; channel: string; to: string }
+  | { kind: "live_application"; id: string; card: string; status: string; changed: string[] }
   | { kind: "payment"; id: string; amount: number; link: string; channel: string; to: string }
   | { kind: "callback"; time: string }
   | { kind: "info"; card: string; channel: string; to: string }
@@ -86,8 +87,53 @@ export const TOOL_SPECS = [
   {
     type: "function" as const,
     function: {
+      name: "start_application",
+      description: "Start filling the credit card application LIVE on this call, when the customer wants to apply now over the call. Pre-fills what you already know and returns the fields still missing. Then ask for the missing fields one at a time and save each with fill_application.",
+      parameters: { type: "object", properties: { card: { type: "string" } }, required: ["card"] },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
+      name: "fill_application",
+      description: "Save one or more application fields the customer just told you on the call. Only these fields exist. NEVER PAN, Aadhaar, date of birth, bank or card numbers: identity is verified by the customer with DigiLocker, not on the call. mobile/email need consent=true.",
+      parameters: {
+        type: "object",
+        properties: {
+          name: { type: "string", description: "Full name as on PAN" },
+          mobile: { type: "string" },
+          email: { type: "string" },
+          address_line: { type: "string", description: "House/flat, building, street, area" },
+          city: { type: "string" },
+          pincode: { type: "string", description: "6-digit PIN code" },
+          employment: { type: "string", enum: ["Salaried", "Self-employed", "Student", "Retired", "Homemaker"] },
+          employer: { type: "string", description: "Employer or business name" },
+          income_range: { type: "string", description: "Monthly income range, e.g. Rs 50,000 to 1 lakh" },
+          consent: { type: "boolean", description: "True only if the customer agreed to share contact details" },
+        },
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
+      name: "submit_application",
+      description: "Submit the live application on the call. Only after: all required fields are filled; you read the details back and the customer confirmed them; you stated joining fee, annual fee and interest; and the customer clearly said yes to submitting.",
+      parameters: {
+        type: "object",
+        properties: {
+          details_read_back: { type: "boolean", description: "You read the filled details back and the customer said they are correct" },
+          customer_confirmed: { type: "boolean", description: "The customer clearly said yes to submitting the application" },
+        },
+        required: ["details_read_back", "customer_confirmed"],
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
       name: "create_application",
-      description: "Create a pre-filled application from this call and send the secure link. Only after fees were stated and the customer explicitly said yes to applying.",
+      description: "Send the customer a secure, pre-filled application LINK to complete themselves (use when they prefer to fill it later, not live on the call). Only after fees were stated and the customer explicitly said yes to applying.",
       parameters: {
         type: "object",
         properties: { card: { type: "string" }, customer_confirmed: { type: "boolean" }, channel: channelProp },
@@ -202,6 +248,11 @@ function contactFor(customer: Customer, channel: string | undefined): { channel:
   return null;
 }
 
+export const REQUIRED_FIELDS = ["name", "mobile", "address_line", "city", "pincode", "employment", "income_range"] as const;
+export function missingFields(fields: Record<string, string>): string[] {
+  return REQUIRED_FIELDS.filter((k) => !fields[k]);
+}
+
 const NEED_CONTACT = JSON.stringify({
   ok: false,
   error: "No consented mobile number or email yet. Ask for consent and the mobile number (or email), call update_customer with consent=true, then try again.",
@@ -266,6 +317,157 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
     return JSON.stringify({ ok: true, saved });
   }
 
+  if (name === "start_application") {
+    const card = findCard(String(args.card ?? "")) ?? findCard(customer.profile.interested_card);
+    if (!card) return JSON.stringify({ ok: false, error: "Unknown card. Use the exact card name." });
+    let app = call.applicationId ? await db.getApplication(call.applicationId) : null;
+    if (!app || app.status !== "draft") {
+      app = {
+        id: newId("APP"),
+        customerId: customer.id,
+        callId: call.id,
+        card: card.name,
+        fields: {
+          name: customer.name ?? "",
+          mobile: customer.mobile ?? "",
+          email: customer.email ?? "",
+          address_line: "",
+          city: customer.city ?? "",
+          pincode: "",
+          employment: customer.profile.employment ?? "",
+          employer: "",
+          income_range: customer.profile.income_range ?? "",
+        },
+        status: "draft",
+        createdAt: new Date().toISOString(),
+      };
+    }
+    app.card = card.name;
+    app.updatedAt = new Date().toISOString();
+    await db.saveApplication(app);
+    call.applicationId = app.id;
+    customer.profile.interested_card = card.name;
+    customer.stage = advanceStage(customer.stage, "interested");
+    events.push({ kind: "live_application", id: app.id, card: card.name, status: app.status, changed: [] });
+    return JSON.stringify({
+      ok: true,
+      application_id: app.id,
+      card: card.name,
+      already_filled: Object.fromEntries(Object.entries(app.fields).filter(([, v]) => v)),
+      missing_required: missingFields(app.fields),
+      note: "The customer can see the form filling in on their screen. Ask for ONE missing field at a time, save it with fill_application, and briefly confirm what you saved. Ask consent before taking mobile or email. Never ask for PAN, Aadhaar, date of birth or bank details.",
+    });
+  }
+
+  if (name === "fill_application") {
+    const app = call.applicationId ? await db.getApplication(call.applicationId) : null;
+    if (!app || app.status !== "draft") return JSON.stringify({ ok: false, error: "No live application on this call. Call start_application first." });
+    for (const banned of Object.keys(args)) {
+      if (/pan|aadhaar|aadhar|dob|birth|account|card_number|otp|cvv/i.test(banned)) {
+        call.compliance.push(event("no_sensitive_data", "prevented", `Tried to put '${banned}' into the application on the call.`, "Blocked; identity details are verified by the customer through DigiLocker."));
+        return JSON.stringify({ ok: false, error: "That field cannot be collected on a call." });
+      }
+    }
+    const str = (k: string) => (args[k] !== undefined && args[k] !== null && String(args[k]).trim() ? String(args[k]).trim() : undefined);
+    const changed: string[] = [];
+    const errors: string[] = [];
+    const set = (k: string, v: string) => {
+      if (app.fields[k] !== v) changed.push(k);
+      app.fields[k] = v;
+    };
+    if ((str("mobile") || str("email")) && args.consent !== true && !customer.profile.contact_consent) {
+      call.compliance.push(event("consent_personal_data", "prevented", "Tried to save contact details without recorded consent.", "Blocked; Riya asks for consent first."));
+      errors.push("Ask for consent before saving mobile or email, then call again with consent=true.");
+    } else {
+      if (args.consent === true && !customer.profile.contact_consent) customer.profile.contact_consent = new Date().toISOString();
+      if (str("mobile")) {
+        const m = str("mobile")!.replace(/\D/g, "").slice(-10);
+        if (/^[6-9]\d{9}$/.test(m)) {
+          set("mobile", m);
+          const existing = await db.findCustomerByMobile(m);
+          if (existing && existing.id !== customer.id) {
+            const merged = await mergeCustomers(existing, customer);
+            Object.assign(customer, merged);
+            call.customerId = merged.id;
+            app.customerId = merged.id;
+          }
+          customer.mobile = m;
+          await db.linkMobile(m, customer.id);
+        } else errors.push("Mobile is not a valid 10-digit Indian number; ask them to repeat it slowly.");
+      }
+      if (str("email")) {
+        const e = str("email")!.replace(/\s+at\s+/i, "@").replace(/\s+dot\s+/gi, ".").replace(/\s/g, "").toLowerCase();
+        if (/^[^@]+@[^@]+\.[a-z]{2,}$/.test(e)) {
+          set("email", e);
+          customer.email = e;
+        } else errors.push("Email doesn't look valid; ask them to spell it.");
+      }
+    }
+    if (str("pincode")) {
+      const pin = str("pincode")!.replace(/\D/g, "");
+      if (/^[1-9]\d{5}$/.test(pin)) set("pincode", pin);
+      else errors.push("PIN code must be 6 digits; ask them to repeat it.");
+    }
+    for (const k of ["name", "address_line", "city", "employment", "employer", "income_range"]) if (str(k)) set(k, str(k)!);
+    if (str("name")) customer.name = str("name");
+    if (str("city")) customer.city = str("city");
+    if (str("employment")) customer.profile.employment = str("employment")!;
+    if (str("income_range")) customer.profile.income_range = str("income_range")!;
+    app.updatedAt = new Date().toISOString();
+    await db.saveApplication(app);
+    customer.stage = advanceStage(customer.stage, "engaged");
+    events.push({ kind: "live_application", id: app.id, card: app.card, status: app.status, changed });
+    return JSON.stringify({ ok: errors.length === 0, saved: changed, errors, missing_required: missingFields(app.fields) });
+  }
+
+  if (name === "submit_application") {
+    const app = call.applicationId ? await db.getApplication(call.applicationId) : null;
+    if (!app || app.status !== "draft") return JSON.stringify({ ok: false, error: "No live application to submit. Call start_application first." });
+    const card = findCard(app.card)!;
+    const missing = missingFields(app.fields);
+    if (missing.length) return JSON.stringify({ ok: false, error: `Still missing: ${missing.join(", ")}. Ask for them first.` });
+    if (!ctx.feesDisclosed) {
+      call.compliance.push(event("fee_disclosure", "prevented", "Submission attempted before fees were stated.", "Blocked; Riya states the fees first."));
+      return JSON.stringify({ ok: false, error: `State the fees first: joining fee Rs ${card.joiningFee} + GST, annual fee Rs ${card.annualFee} + GST (${card.feeWaiver}); interest 3.6% a month only if the bill is not paid in full. Then ask again for their yes.` });
+    }
+    if (args.details_read_back !== true) return JSON.stringify({ ok: false, error: "Read the details back to the customer and ask them to confirm they are correct first." });
+    if (args.customer_confirmed !== true) {
+      call.compliance.push(event("explicit_consent_card", "prevented", "Submission attempted without the customer's explicit yes.", "Blocked; Riya must ask clearly and wait for a yes."));
+      return JSON.stringify({ ok: false, error: "Ask clearly: 'Shall I submit your application now?' and wait for a clear yes." });
+    }
+    const now = new Date().toISOString();
+    app.status = "submitted";
+    app.submittedVia = "call";
+    app.submittedAt = now;
+    app.updatedAt = now;
+    app.consents = {
+      application: `Verbal yes on recorded call ${call.id}`,
+      fees_and_terms: "Fees and key terms stated on the call; full MITC sent by SMS",
+      at: now,
+    };
+    await db.saveApplication(app);
+    call.compliance.push(event("explicit_consent_card", "info", "Customer gave an explicit, recorded yes after the details and fees were read back.", "Application submitted on the call."));
+    const link = `${ctx.baseUrl}/apply/${app.id}`;
+    const contact = contactFor(customer, "sms");
+    if (contact) {
+      await sendMessage({
+        customerId: customer.id,
+        channel: contact.channel,
+        to: contact.to,
+        kind: "application",
+        link,
+        body: `Aakash Bank: Dear ${app.fields.name || "Customer"}, your ${card.name} application ${app.id} was submitted on your call with Riya. Please complete identity verification (DigiLocker) and read the key terms (MITC) here: ${link} . Approval is subject to the bank's checks. Help: ${CONTACT.phone}.`,
+      });
+    }
+    customer.stage = advanceStage(customer.stage, "application_submitted");
+    events.push({ kind: "live_application", id: app.id, card: card.name, status: "submitted", changed: [] });
+    return JSON.stringify({
+      ok: true,
+      application_id: app.id,
+      note: "Tell the customer: application submitted, reference number (read it out), approval depends on the bank's checks, and the one remaining step is identity verification with DigiLocker using the button on their screen or the SMS link. Then offer the joining-fee payment link if the card has a fee.",
+    });
+  }
+
   if (name === "create_application") {
     const card = findCard(String(args.card ?? "")) ?? findCard(customer.profile.interested_card);
     if (!card) return JSON.stringify({ ok: false, error: "Unknown card. Use the exact card name." });
@@ -297,6 +499,7 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
       createdAt: new Date().toISOString(),
     };
     await db.saveApplication(app);
+    call.applicationId = app.id;
     const link = `${ctx.baseUrl}/apply/${app.id}`;
     await sendMessage({
       customerId: customer.id,

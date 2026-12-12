@@ -16,12 +16,26 @@ export async function GET(_: NextRequest, { params }: { params: { id: string } }
 export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
   const app = await db.getApplication(params.id);
   if (!app) return NextResponse.json({ error: "Application not found" }, { status: 404 });
-  const body = (await req.json()) as { fields?: Record<string, string>; consents?: Record<string, boolean> };
+  const body = (await req.json()) as { action?: string; fields?: Record<string, string>; consents?: Record<string, boolean> };
+
+  // Simulated DigiLocker identity check: in production this is a redirect to DigiLocker, and PAN/Aadhaar
+  // details come back to the bank directly, never through the call or the agent.
+  if (body.action === "kyc") {
+    app.kycVerified = true;
+    app.updatedAt = new Date().toISOString();
+    await db.saveApplication(app);
+    return NextResponse.json({ ok: true, application: app });
+  }
+  if (app.status === "submitted") return NextResponse.json({ error: "This application is already submitted." }, { status: 400 });
+
   if (!body.consents?.terms || !body.consents?.mitc) return NextResponse.json({ error: "Please accept the terms and confirm you have read the key terms (MITC)." }, { status: 400 });
   const allowed = ["name", "email", "city", "employment", "income_range", "address_line", "pincode", "employer"];
   for (const k of allowed) if (body.fields?.[k] !== undefined) app.fields[k] = String(body.fields[k]).slice(0, 200);
   app.status = "submitted";
+  app.submittedVia = "form";
+  app.kycVerified = true;
   app.submittedAt = new Date().toISOString();
+  app.consents = { terms: "Ticked on form", mitc: "Ticked on form", bureau: body.consents.bureau ? "Ticked on form" : "Not given", at: app.submittedAt };
   await db.saveApplication(app);
   const customer = await db.getCustomer(app.customerId);
   if (customer) {

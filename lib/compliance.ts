@@ -77,7 +77,12 @@ export type Violation = { rule: string; detail: string };
 
 function asksForSensitive(text: string) {
   // Flags "please share your PAN" but not "never share your PAN or OTP with anyone".
-  const sentences = text.split(/(?<=[.?!।])\s+/);
+  // "PIN code" (postal) and "your name as on your PAN card" are fine to ask for.
+  const benign = text
+    .replace(/\bpin[\s-]?codes?\b/gi, "postal code")
+    .replace(/पिन\s?कोड|पिनकोड|પિન\s?કોડ/g, "postal code")
+    .replace(/\bname\b[^.?!]{0,40}?\b(on|in)\s+(your\s+)?pan(\s+card)?\b/gi, "name");
+  const sentences = benign.split(/(?<=[.?!।])\s+/);
   return sentences.some((s) => SENSITIVE_ASK.test(s) && ASK_VERBS.test(s) && !NEGATION_NEAR.test(s) && /\?|share|tell|give|provide|बताइए|सांगा|આપો/i.test(s));
 }
 

@@ -71,6 +71,7 @@ export type Call = {
   compliance: ComplianceEvent[];
   toolLog: string[];
   analytics?: CallAnalytics;
+  applicationId?: string;
 };
 
 export type Customer = {
@@ -111,8 +112,14 @@ export type Application = {
   callId?: string;
   card: string;
   fields: Record<string, string>;
-  status: "sent" | "submitted";
+  /** draft: being filled live on a call; sent: link sent for self-service; submitted: applied */
+  status: "draft" | "sent" | "submitted";
+  /** where it was submitted: on the recorded call, or by the customer on the form */
+  submittedVia?: "call" | "form";
+  kycVerified?: boolean;
+  consents?: Record<string, string>;
   createdAt: string;
+  updatedAt?: string;
   submittedAt?: string;
 };
 

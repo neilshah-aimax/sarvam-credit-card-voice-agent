@@ -3,7 +3,7 @@ import { SYSTEM_PROMPT, turnInstructions } from "@/lib/prompt";
 import { CARDS } from "@/lib/knowledge";
 import { cleanForSpeech } from "@/lib/sarvam";
 import { callLLM, type Msg } from "@/lib/llm";
-import { runTool, type ToolContext, type ToolEvent } from "@/lib/tools";
+import { runTool, missingFields, type ToolContext, type ToolEvent } from "@/lib/tools";
 import {
   checkAgentReply,
   complianceState,
@@ -63,6 +63,7 @@ export async function POST(req: NextRequest) {
     const events: ToolEvent[] = [];
     const ctx: ToolContext = { customer, call, baseUrl: `${proto}://${host}`, feesDisclosed: priorFees, events, ended: false };
 
+    const liveApp = call.applicationId ? await db.getApplication(call.applicationId) : null;
     const system =
       SYSTEM_PROMPT +
       "\n\n" +
@@ -75,6 +76,11 @@ export async function POST(req: NextRequest) {
         declines,
         sensitiveShared: found,
       }) +
+      (liveApp && liveApp.status === "draft"
+        ? `\nLIVE APPLICATION ${liveApp.id} for ${liveApp.card} is open on the customer's screen. Still missing: ${missingFields(liveApp.fields).join(", ") || "nothing: read the details back, restate fees, then ask for a clear yes to submit"}. Save each answer with fill_application.`
+        : liveApp && liveApp.status === "submitted"
+          ? `\nApplication ${liveApp.id} is already submitted on this call. Do not resubmit; next is DigiLocker verification and the joining-fee payment link if relevant.`
+          : "") +
       (customer.name ? `\nCustomer name on record: ${customer.name}.` : "") +
       (customer.city ? ` City on record: ${customer.city}.` : "") +
       (customer.mobile ? " Consented mobile on record." : " No consented contact details yet.");
@@ -135,7 +141,7 @@ export async function POST(req: NextRequest) {
       events: call.compliance,
       consentGiven: Boolean(customer.profile.contact_consent),
       feesDisclosed: priorFees || feesMentioned(reply),
-      applicationCreated: events.some((e) => e.kind === "application"),
+      applicationCreated: Boolean(call.applicationId) || events.some((e) => e.kind === "application"),
       ended: ctx.ended,
       humanRequested: call.toolLog.some((l) => l.startsWith("human_requested")),
       humanOffered: call.toolLog.some((l) => l === "human_requested(offered=true)"),
@@ -152,6 +158,7 @@ export async function POST(req: NextRequest) {
       newCompliance: newEvents,
       ended: ctx.ended,
       customer: { name: customer.name, city: customer.city, stage: customer.stage },
+      application: call.applicationId ? await db.getApplication(call.applicationId) : null,
       model,
       ms: Date.now() - t0,
     });

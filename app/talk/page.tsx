@@ -8,7 +8,21 @@ import { CONTACT } from "@/lib/greetings";
 import { languageOfText } from "@/lib/lang";
 import { splitForSpeech } from "@/lib/text";
 import type { ToolEvent } from "@/lib/tools";
-import type { CallAnalytics, ComplianceEvent } from "@/lib/store";
+import type { Application, CallAnalytics, ComplianceEvent } from "@/lib/store";
+
+// The live application form shown while Riya fills it in on the call.
+const APP_FIELDS: { key: string; label: string; required: boolean }[] = [
+  { key: "name", label: "Full name (as on PAN)", required: true },
+  { key: "mobile", label: "Mobile", required: true },
+  { key: "email", label: "Email", required: false },
+  { key: "address_line", label: "Address", required: true },
+  { key: "city", label: "City", required: true },
+  { key: "pincode", label: "PIN code", required: true },
+  { key: "employment", label: "Employment", required: true },
+  { key: "employer", label: "Employer / business", required: false },
+  { key: "income_range", label: "Monthly income", required: true },
+];
+const maskMobile = (m: string) => m.replace(/^(\d{2})\d{5}(\d{3})$/, "$1•••••$2");
 
 type Turn = { role: "user" | "assistant"; content: string };
 type Status = "idle" | "loading" | "listening" | "thinking" | "speaking" | "ended" | "error";
@@ -98,6 +112,8 @@ export default function Talk() {
   const [text, setText] = useState("");
   const [muted, setMuted] = useState(false);
   const [who, setWho] = useState<{ name?: string; city?: string }>({});
+  const [liveApp, setLiveApp] = useState<Application | null>(null);
+  const [justFilled, setJustFilled] = useState<string[]>([]);
 
   const vadRef = useRef<VadInstance | null>(null);
   const vadModRef = useRef<VadModule | null>(null);
@@ -207,6 +223,12 @@ export default function Talk() {
     if (myTurn === turnIdRef.current && statusRef.current !== "ended") setS(vadRef.current ? "listening" : "idle");
   }, []);
 
+  const verifyKyc = useCallback(async (id: string) => {
+    const r = await fetch(`/api/apply/${id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "kyc" }) });
+    const d = await r.json().catch(() => ({}));
+    if (r.ok && d.application) setLiveApp(d.application);
+  }, []);
+
   const endCall = useCallback(async () => {
     if (endingRef.current || !callIdRef.current) return;
     endingRef.current = true;
@@ -263,6 +285,16 @@ export default function Talk() {
         setTimeout(() => setFlash(null), 9000);
       }
       if (data.customer) setWho({ name: data.customer.name, city: data.customer.city });
+      if (data.application && data.application.status !== "sent") {
+        setLiveApp((prev) => {
+          const changed = APP_FIELDS.map((f) => f.key).filter((k) => (data.application.fields[k] ?? "") !== (prev?.fields[k] ?? "") && data.application.fields[k]);
+          if (changed.length) {
+            setJustFilled(changed);
+            setTimeout(() => setJustFilled([]), 4000);
+          }
+          return data.application;
+        });
+      }
       await speak(data.reply, myTurn, t0);
       if (data.ended && myTurn === turnIdRef.current) await endCall();
     },
@@ -273,6 +305,7 @@ export default function Talk() {
     async (withMic: boolean) => {
       setError(null);
       setSummary(null);
+      setLiveApp(null);
       setTextMode(!withMic);
       endingRef.current = false;
       setS("loading");
@@ -481,6 +514,46 @@ export default function Talk() {
         </div>
 
         <aside className="side">
+          {liveApp && (
+            <div className={`panel liveapp ${liveApp.status}`}>
+              <div className="la-head">
+                <h3>Live application · {liveApp.card.replace("Aakash ", "")}</h3>
+                <span className={`badge ${liveApp.status === "submitted" ? "good" : "warn"}`}>
+                  {liveApp.status === "submitted" ? "Submitted on call" : "Riya is filling this in"}
+                </span>
+              </div>
+              {liveApp.status === "draft" && (
+                <div className="la-progress">
+                  <i style={{ width: `${(APP_FIELDS.filter((f) => f.required && liveApp.fields[f.key]).length / APP_FIELDS.filter((f) => f.required).length) * 100}%` }} />
+                </div>
+              )}
+              <dl className="la-fields">
+                {APP_FIELDS.map((f) => {
+                  const v = liveApp.fields[f.key];
+                  return (
+                    <div key={f.key} className={`${v ? "filled" : "empty"} ${justFilled.includes(f.key) ? "flash-in" : ""}`}>
+                      <dt>{f.label}{f.required ? "" : " (optional)"}</dt>
+                      <dd>{v ? (f.key === "mobile" ? maskMobile(v) : v) : <span className="muted">{liveApp.status === "draft" ? "waiting…" : "–"}</span>}</dd>
+                    </div>
+                  );
+                })}
+              </dl>
+              <div className="la-kyc">
+                <div>
+                  <b>Identity check</b>
+                  <p className="muted small">PAN and Aadhaar are never taken on the call. You verify them yourself through DigiLocker.</p>
+                </div>
+                <button className={`btn ${liveApp.kycVerified ? "" : "primary"}`} onClick={() => verifyKyc(liveApp.id)} disabled={liveApp.kycVerified}>
+                  {liveApp.kycVerified ? "✓ Verified" : "Verify with DigiLocker (simulated)"}
+                </button>
+              </div>
+              <p className="muted small">
+                Reference {liveApp.id}
+                {liveApp.status === "submitted" ? " · submitted with your recorded yes after the details and fees were read back." : " · say any correction and Riya will update it."}{" "}
+                <a href={`/apply/${liveApp.id}`} target="_blank">Open form</a>
+              </p>
+            </div>
+          )}
           <div className={`panel comp ${alerts ? "has-alert" : ""}`}>
             <button className="comp-head" onClick={toggleComp} aria-expanded={compOpen}>
               <span>
@@ -538,10 +611,11 @@ export default function Talk() {
                   {e.kind === "callback" && (<><b>Callback booked:</b> {e.time}</>)}
                   {e.kind === "info" && (<><b>Card details sent:</b> {e.card}</>)}
                   {e.kind === "end" && (<><b>Call closed</b></>)}
+                  {e.kind === "live_application" && (<><b>{e.status === "submitted" ? "Application submitted on call" : e.changed.length ? `Application: filled ${e.changed.join(", ").replace(/_/g, " ")}` : "Live application opened"}</b></>)}
                 </li>
               ))}
             </ul>
-            {activity.some((e) => ["application", "payment", "callback", "info"].includes(e.kind)) && (
+            {activity.some((e) => ["application", "payment", "callback", "info"].includes(e.kind) || (e.kind === "live_application" && e.status === "submitted")) && (
               <p className="small"><a href="/inbox" target="_blank">See the SMS/email in the demo inbox →</a></p>
             )}
           </div>

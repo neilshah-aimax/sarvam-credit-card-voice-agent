@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import type { Card } from "@/lib/knowledge";
 import type { Application } from "@/lib/store";
 import { CONTACT } from "@/lib/greetings";
@@ -36,6 +36,12 @@ export default function Apply({ params }: { params: { id: string } }) {
     });
   }, [params.id]);
 
+  const verifyKyc = async () => {
+    const r = await fetch(`/api/apply/${params.id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "kyc" }) });
+    const d = await r.json();
+    if (r.ok) setApp(d.application);
+  };
+
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -43,6 +49,7 @@ export default function Apply({ params }: { params: { id: string } }) {
     const r = await fetch(`/api/apply/${params.id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ fields, consents }) });
     const d = await r.json();
     if (!r.ok) return setError(d.error);
+    setApp(d.application);
     setDone(true);
   };
 
@@ -55,11 +62,25 @@ export default function Apply({ params }: { params: { id: string } }) {
         {app && card && (
           <>
             <h1>{card.name} application</h1>
-            <p className="muted">Pre-filled from your call with Riya. Check the details, complete the rest, and submit. Reference {app.id}.</p>
+            <p className="muted">{done ? `Reference ${app.id}.` : `Pre-filled from your call with Riya. Check the details, complete the rest, and submit. Reference ${app.id}.`}</p>
             {done ? (
               <div className="panel lead">
-                <h3>Application submitted</h3>
+                <h3>Application submitted{app.submittedVia === "call" ? " on your call with Riya" : ""}</h3>
                 <p>Thank you. Your application {app.id} is under review; we will update you by SMS within 2 working days. Approval depends on the bank&apos;s assessment.</p>
+                {app.submittedVia === "call" && (
+                  <>
+                    <div className="kv small">
+                      {Object.entries(app.fields).filter(([k, v]) => v && k !== "language").map(([k, v]) => (
+                        <Fragment key={k}><span>{k.replace(/_/g, " ")}</span><b>{k === "mobile" ? v.replace(/^(\d{2})\d{5}(\d{3})$/, "$1•••••$2") : v}</b></Fragment>
+                      ))}
+                    </div>
+                    <h3 style={{ marginTop: 16 }}>Last step: identity verification</h3>
+                    <p className="muted small">Verify your PAN and Aadhaar securely through DigiLocker. Riya never asks for these on a call.</p>
+                    <button className={`btn ${app.kycVerified ? "" : "primary"}`} onClick={verifyKyc} disabled={app.kycVerified}>
+                      {app.kycVerified ? "✓ Identity verified (simulated)" : "Verify with DigiLocker (simulated)"}
+                    </button>
+                  </>
+                )}
                 <p className="small">Questions: {CONTACT.phone} ({CONTACT.hours}).</p>
               </div>
             ) : (
