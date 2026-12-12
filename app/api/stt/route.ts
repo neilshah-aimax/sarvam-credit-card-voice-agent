@@ -7,6 +7,11 @@ export const dynamic = "force-dynamic";
 // Speech-to-text: browser sends one utterance (16 kHz WAV, cut by the VAD),
 // Saaras transcribes it. "codemix" keeps English words in English and Indic
 // words in native script, which suits Hinglish speakers.
+// Lightweight ping used by the page to warm this function before the first turn.
+export async function GET() {
+  return new Response(null, { status: 204 });
+}
+
 export async function POST(req: NextRequest) {
   const t0 = Date.now();
   try {

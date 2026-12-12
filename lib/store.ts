@@ -1,0 +1,278 @@
+// Persistence for customers, calls, messages, applications and payments.
+// Uses Upstash Redis (free tier, added from Vercel's Storage tab) when its
+// environment variables exist; otherwise falls back to in-memory storage,
+// which resets whenever the server restarts (fine for local testing only).
+
+export type Stage =
+  | "new"
+  | "engaged"
+  | "interested"
+  | "callback"
+  | "application_sent"
+  | "application_submitted"
+  | "converted"
+  | "not_interested";
+
+export const STAGES: { id: Stage; label: string; funnel: boolean }[] = [
+  { id: "new", label: "New lead", funnel: true },
+  { id: "engaged", label: "Engaged", funnel: true },
+  { id: "interested", label: "Interested", funnel: true },
+  { id: "callback", label: "Callback scheduled", funnel: true },
+  { id: "application_sent", label: "Application sent", funnel: true },
+  { id: "application_submitted", label: "Application submitted", funnel: true },
+  { id: "converted", label: "Converted (fee paid)", funnel: true },
+  { id: "not_interested", label: "Not interested", funnel: false },
+];
+
+export const STAGE_RANK: Record<Stage, number> = {
+  new: 0,
+  engaged: 1,
+  interested: 2,
+  callback: 3,
+  application_sent: 4,
+  application_submitted: 5,
+  converted: 6,
+  not_interested: -1,
+};
+
+export type Turn = { role: "user" | "assistant"; content: string; at?: string };
+
+export type ComplianceEvent = {
+  at: string;
+  rule: string;
+  title: string;
+  severity: "info" | "prevented" | "breach";
+  detail: string;
+  action: string;
+};
+
+export type CallAnalytics = {
+  summary: string;
+  sentiment: number; // 0-100
+  willingness: number; // 0-100
+  stage: Stage;
+  productsDiscussed: string[];
+  objections: string[];
+  nextStep: string;
+  keyFacts: Record<string, string>;
+  outcome: string;
+};
+
+export type Call = {
+  id: string;
+  customerId: string;
+  startedAt: string;
+  endedAt?: string;
+  language: string;
+  city?: string;
+  ip?: string;
+  interestCard?: string;
+  transcript: Turn[];
+  compliance: ComplianceEvent[];
+  toolLog: string[];
+  analytics?: CallAnalytics;
+};
+
+export type Customer = {
+  id: string;
+  name?: string;
+  mobile?: string;
+  email?: string;
+  city?: string;
+  ip?: string;
+  visitorIds: string[];
+  language: string;
+  stage: Stage;
+  profile: Record<string, string>;
+  callIds: string[];
+  avgSentiment?: number;
+  avgWillingness?: number;
+  latestCallSummary?: string;
+  accountSummary?: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type Message = {
+  id: string;
+  customerId: string;
+  channel: "sms" | "email";
+  to: string;
+  body: string;
+  link?: string;
+  kind: "application" | "payment" | "info" | "callback";
+  createdAt: string;
+  delivered: "simulated" | "sent" | "failed";
+};
+
+export type Application = {
+  id: string;
+  customerId: string;
+  callId?: string;
+  card: string;
+  fields: Record<string, string>;
+  status: "sent" | "submitted";
+  createdAt: string;
+  submittedAt?: string;
+};
+
+export type Payment = {
+  id: string;
+  customerId: string;
+  amount: number;
+  purpose: string;
+  status: "pending" | "paid";
+  createdAt: string;
+  paidAt?: string;
+};
+
+type Kind = "cust" | "call" | "msg" | "app" | "pay";
+
+// ---------- backend ----------
+const URL_ = process.env.KV_REST_API_URL ?? process.env.UPSTASH_REDIS_REST_URL;
+const TOKEN = process.env.KV_REST_API_TOKEN ?? process.env.UPSTASH_REDIS_REST_TOKEN;
+export const storageMode = URL_ && TOKEN ? "redis" : "memory";
+
+type Mem = { kv: Map<string, string>; z: Map<string, Map<string, number>> };
+const g = globalThis as unknown as { __mem?: Mem };
+const mem: Mem = (g.__mem ??= { kv: new Map(), z: new Map() });
+
+async function redis(cmd: (string | number)[]): Promise<unknown> {
+  const res = await fetch(URL_!, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" },
+    body: JSON.stringify(cmd),
+    cache: "no-store",
+  });
+  if (!res.ok) throw new Error(`Redis ${res.status}`);
+  const data = (await res.json()) as { result?: unknown; error?: string };
+  if (data.error) throw new Error(data.error);
+  return data.result;
+}
+
+async function setJSON(key: string, value: unknown) {
+  const s = JSON.stringify(value);
+  if (storageMode === "redis") await redis(["SET", key, s]);
+  else mem.kv.set(key, s);
+}
+
+async function getJSON<T>(key: string): Promise<T | null> {
+  const s = storageMode === "redis" ? ((await redis(["GET", key])) as string | null) : mem.kv.get(key) ?? null;
+  return s ? (JSON.parse(s) as T) : null;
+}
+
+async function zadd(set: string, score: number, member: string) {
+  if (storageMode === "redis") await redis(["ZADD", set, score, member]);
+  else {
+    const z = mem.z.get(set) ?? new Map<string, number>();
+    z.set(member, score);
+    mem.z.set(set, z);
+  }
+}
+
+async function zrevrange(set: string, n = 200): Promise<string[]> {
+  if (storageMode === "redis") return ((await redis(["ZREVRANGE", set, 0, n - 1])) as string[]) ?? [];
+  const z = mem.z.get(set);
+  if (!z) return [];
+  return [...z.entries()].sort((a, b) => b[1] - a[1]).slice(0, n).map(([m]) => m);
+}
+
+async function zrem(set: string, member: string) {
+  if (storageMode === "redis") await redis(["ZREM", set, member]);
+  else mem.z.get(set)?.delete(member);
+}
+
+async function mget<T>(keys: string[]): Promise<T[]> {
+  if (!keys.length) return [];
+  if (storageMode === "redis") {
+    const vals = ((await redis(["MGET", ...keys])) as (string | null)[]) ?? [];
+    return vals.filter(Boolean).map((v) => JSON.parse(v as string) as T);
+  }
+  return keys.map((k) => mem.kv.get(k)).filter(Boolean).map((v) => JSON.parse(v as string) as T);
+}
+
+export function newId(prefix: string) {
+  return `${prefix}-${Date.now().toString(36).slice(-4).toUpperCase()}${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+}
+
+async function put(kind: Kind, id: string, value: unknown, listScore = Date.now()) {
+  await setJSON(`${kind}:${id}`, value);
+  await zadd(`idx:${kind}`, listScore, id);
+}
+
+async function get<T>(kind: Kind, id: string) {
+  return getJSON<T>(`${kind}:${id}`);
+}
+
+async function list<T>(kind: Kind, n = 200) {
+  const ids = await zrevrange(`idx:${kind}`, n);
+  return mget<T>(ids.map((id) => `${kind}:${id}`));
+}
+
+// ---------- typed API ----------
+export const db = {
+  getCustomer: (id: string) => get<Customer>("cust", id),
+  saveCustomer: (c: Customer) => {
+    c.updatedAt = new Date().toISOString();
+    return put("cust", c.id, c);
+  },
+  listCustomers: async () => (await list<Customer & { mergedInto?: string }>("cust")).filter((c) => !c.mergedInto),
+
+  getCall: (id: string) => get<Call>("call", id),
+  saveCall: (c: Call) => put("call", c.id, c, Date.parse(c.startedAt)),
+  listCalls: () => list<Call>("call"),
+
+  saveMessage: (m: Message) => put("msg", m.id, m),
+  listMessages: () => list<Message>("msg"),
+
+  getApplication: (id: string) => get<Application>("app", id),
+  saveApplication: (a: Application) => put("app", a.id, a, Date.parse(a.createdAt)),
+  listApplications: () => list<Application>("app"),
+
+  getPayment: (id: string) => get<Payment>("pay", id),
+  savePayment: (p: Payment) => put("pay", p.id, p, Date.parse(p.createdAt)),
+  listPayments: () => list<Payment>("pay"),
+
+  // identity lookups
+  findCustomerByVisitor: async (visitorId: string) => {
+    const id = await getJSON<string>(`visitor:${visitorId}`);
+    return id ? get<Customer>("cust", id) : null;
+  },
+  linkVisitor: (visitorId: string, customerId: string) => setJSON(`visitor:${visitorId}`, customerId),
+  findCustomerByMobile: async (mobile: string) => {
+    const id = await getJSON<string>(`mobile:${mobile}`);
+    return id ? get<Customer>("cust", id) : null;
+  },
+  linkMobile: (mobile: string, customerId: string) => setJSON(`mobile:${mobile}`, customerId),
+};
+
+/** Move a customer forward in the funnel (never backwards, except to "not interested"). */
+export function advanceStage(current: Stage, next: Stage): Stage {
+  if (next === "not_interested") return current === "converted" || current === "application_submitted" ? current : "not_interested";
+  if (current === "not_interested") return STAGE_RANK[next] >= STAGE_RANK.interested ? next : current;
+  return STAGE_RANK[next] > STAGE_RANK[current] ? next : current;
+}
+
+/** Merge a duplicate customer record (same mobile) into the main one. */
+export async function mergeCustomers(main: Customer, dup: Customer) {
+  if (main.id === dup.id) return main;
+  main.callIds = [...new Set([...dup.callIds, ...main.callIds])];
+  main.visitorIds = [...new Set([...dup.visitorIds, ...main.visitorIds])];
+  main.name ??= dup.name;
+  main.city ??= dup.city;
+  main.email ??= dup.email;
+  main.profile = { ...dup.profile, ...main.profile };
+  main.stage = advanceStage(main.stage, dup.stage);
+  for (const v of main.visitorIds) await db.linkVisitor(v, main.id);
+  for (const callId of dup.callIds) {
+    const call = await db.getCall(callId);
+    if (call) {
+      call.customerId = main.id;
+      await db.saveCall(call);
+    }
+  }
+  // mark the duplicate as merged so it no longer appears in the CRM list
+  await setJSON(`cust:${dup.id}`, { ...dup, mergedInto: main.id });
+  await zrem("idx:cust", dup.id);
+  return main;
+}

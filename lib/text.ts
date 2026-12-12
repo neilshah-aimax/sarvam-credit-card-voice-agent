@@ -16,6 +16,13 @@ export function splitForSpeech(text: string, maxLen = 220): string[] {
     }
   }
   if (cur) chunks.push(cur);
+  // Keep the FIRST chunk short so the voice starts quickly: split a long opening
+  // sentence at its first comma.
+  if (chunks.length && chunks[0].length > 90) {
+    const first = chunks[0];
+    const cut = first.search(/[,\u0964;:]\s/);
+    if (cut > 15 && cut < first.length - 15) chunks.splice(0, 1, first.slice(0, cut + 1).trim(), first.slice(cut + 1).trim());
+  }
   // hard-wrap anything still too long
   return chunks.flatMap((c) => {
     if (c.length <= maxLen) return [c];

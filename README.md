@@ -1,104 +1,151 @@
-# Credit card voice agent, built on Sarvam AI
+# Credit card sales agent, built on Sarvam AI
 
-A real-time voice agent that sells credit cards. Open the web app, tap **Start conversation** and speak in English, Hindi or Hinglish. The agent, Riya, learns what you spend on, recommends a card, explains fees, rewards and eligibility from a knowledge base, handles objections, and starts an application or books a callback.
+A complete credit card sales setup for a demo bank, built around a real-time voice agent. It has:
 
-The bank, **Aakash Bank**, and all its cards and fees are **fictional**, created for this demo.
+- **Riya**, a voice agent that sells cards in English, Hindi, Marathi and Gujarati (and mixes of them). It is professional, follows Indian rules, and tries to close.
+- A **live compliance monitor** beside the call. It checks every reply against Indian rules *before* it is spoken.
+- What happens after the call: an **SMS/email outbox**, a **pre-filled application form**, and a **mock payment page**.
+- Staff screens: a **CRM** with a sales funnel, and **call transcripts** with sentiment and willingness-to-buy scores.
 
-## What it handles
+The bank, **Aakash Bank**, and all its cards, fees, phone numbers and emails are **fictional**, created for this demo.
 
-| Scenario | How |
+## Try it (the demo path)
+
+1. On the homepage, click **Talk to Riya**, pick a language and tap **Start conversation** (or just type).
+2. Riya greets you by time of day, says she is an AI and not a human, says the call is recorded, and asks your name. She then confirms your city, using a guess from your network.
+3. Tell her how you spend. She asks about income in ranges, recommends only cards you are eligible for, and states the fees.
+4. Say you want to apply. She asks for consent before taking your mobile, re-confirms the fee, and sends a pre-filled application link. She can also send a payment link.
+5. Try breaking the rules: say "my PAN is ABCDE1234F", ask for a guarantee, be rude, or say "not interested" twice. Watch the compliance monitor.
+6. End the call. You get a call summary with sentiment and willingness scores.
+7. Open **SMS / email outbox**, then the application link (complete it) and the payment link (simulate paying).
+8. Open **CRM**: the customer row now shows the stage *Converted*, averages across calls, and account and call summaries. Call again from the same browser or with the same mobile number, and Riya greets you by name while the same CRM row updates.
+
+## The agent
+
+| Area | What Riya does |
 | --- | --- |
-| Pitching a card based on needs and profile | The agent asks 2–3 discovery questions, then calls the `recommend_cards` tool, which checks income and credit-history eligibility and ranks cards by the customer's spending |
-| Explaining features, fees, rewards, eligibility | Every fact comes from the `search_knowledge_base` tool (BM25 search over the FAQ and card terms), so numbers are never invented |
-| Handling objections | Objection playbook in the system prompt: high fees, already have a card, fear of debt, credit-score impact, "need to think", no credit history |
-| Capturing interest and details | `capture_lead` creates an application or a callback only after explicit consent and a valid 10-digit mobile; the UI shows the lead, and it can be POSTed to a webhook |
-| FAQ answers | 30 sample FAQs plus the 5-card catalogue in `lib/knowledge.ts` |
-| Interruptions (barge-in) | Voice activity detection runs in the browser; when you start speaking, the agent's audio stops immediately |
-| Compliance guardrails | AI disclosure in the greeting; never promises approval; refuses PAN, Aadhaar, OTP, CVV or card numbers; offers a human callback on request or distress |
+| Opening | Greets by time of day in the customer's language. Says "I'm Riya, an AI-powered virtual assistant, not a human". Gives the recording and data-use notice and offers a human at any time. Asks the customer's name, then confirms the city. |
+| Discovery | Must know two things: monthly spend and an income range. Also asks about credit history and travel. Income is asked as ranges ("under ₹25k, 25–50k…"). If the customer won't say, she uses proxies: employment type, existing card limit, or the secured card against an FD. If they still decline, she says politely that she can't suggest the best card without it. |
+| Recommending | `recommend_cards` checks eligibility (income, credit history) and ranks by spending. She pitches only eligible cards and always states joining and annual fees. Every product fact comes from `search_knowledge_base`. |
+| Objections | A playbook for high fees, already having a card, fear of debt, credit-score worries, "need to think", and no credit history. |
+| Closing ladder | 1) Apply now: a pre-filled form link, sent only after the fee is re-confirmed and the customer gives explicit consent. 2) Payment link for the joining fee. 3) Callback at a chosen time (9 AM to 8 PM). 4) Send card details by SMS or email. 5) Close politely with a thank-you and the contact number and hours. |
+| Hard stop | After two clear refusals she stops selling, thanks the customer, gives the number and ends. She never pressures. |
+| Never says | Guaranteed approval, "free" without conditions, "limited time" pressure, claims to be human, slang, or comments on the customer. |
+| Never asks | PAN, Aadhaar, OTP, CVV, PIN, passwords, card or account numbers; religion, caste, politics, health, marital status or family plans. |
+| Difficult customers | Stays calm and polite. With abuse, gives one polite warning, then offers a human or ends. |
+
+## Compliance: how it works
+
+Three layers, each visible in the side panel:
+
+1. **Before the model sees it:** PAN, Aadhaar, card numbers, OTP and CVV in what the customer says are masked (`lib/compliance.ts → scrubCustomerText`). They are never stored and never sent to the model. Riya apologises and tells the customer not to share them.
+2. **Before Riya speaks:** every draft reply is checked (`checkAgentReply`): asking for restricted data, misleading claims, slang, claiming to be human, and pitching after a refusal. A failing draft is blocked and rewritten. If the rewrite still fails, a safe fallback line is used. The event is logged as *Prevented*.
+3. **Tool gates:** an application can't be created unless fees were disclosed and the customer confirmed. Contact details are saved only with consent.
+
+The panel tracks 13 rules with their sources: RBI FREE-AI framework (2025), DPDP Act 2023 and DPDP Rules 2025, RBI Credit and Debit Card Issuance and Conduct Directions (2025), Consumer Protection Act 2019, BCSBI codes, and TRAI TCCCPR rules on calling hours and 140/1600 numbering (shown as not applicable, because the customer starts the call).
+
+These are simplified demo checks, not legal advice.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
   subgraph Browser
-    MIC[Microphone] --> VAD[Silero VAD<br/>detects start and end of speech]
-    VAD -->|16 kHz WAV per utterance| UI[Next.js page]
-    UI -->|plays MP3 sentence by sentence| SPK[Speaker]
-    VAD -->|speech starts while agent talks| BARGE[Stop audio: barge-in]
+    MIC[Microphone] --> VAD[Silero VAD]
+    VAD --> UI[Talk page + compliance panel]
+    UI --> SPK[Speaker, streamed MP3]
   end
-  subgraph Server[Next.js API routes on Vercel]
+  subgraph Server[Next.js on Vercel, Mumbai]
+    START[/api/call/start<br/>greeting, geo city, returning customer/]
     STT[/api/stt/]
-    CHAT[/api/chat<br/>agent loop/]
+    CHAT[/api/chat<br/>scrub → agent loop → pre-speech guard/]
     TTS[/api/tts/]
-    TOOLS[Tools:<br/>search_knowledge_base<br/>recommend_cards<br/>capture_lead]
-    KB[(FAQ + card catalogue<br/>BM25 retrieval)]
+    END[/api/call/end<br/>analytics, CRM update/]
+    TOOLS[Tools: knowledge search, recommend,<br/>update customer, application, payment link,<br/>callback, send info, end call]
+    MSG[SMS / email<br/>simulated SMS, Resend email]
   end
-  subgraph Sarvam[Sarvam AI APIs]
-    SAARAS[Saaras v4<br/>speech-to-text, codemix]
-    LLM[Sarvam-105B conversations<br/>reasoning + tool calling]
-    BULBUL[Bulbul v3<br/>text-to-speech]
+  subgraph Sarvam[Sarvam AI]
+    SAARAS[Saaras v4 STT]
+    LLM[Sarvam-105B]
+    BULBUL[Bulbul v3 TTS]
   end
-  UI --> STT --> SAARAS
-  UI --> CHAT --> LLM
-  CHAT <--> TOOLS --> KB
-  UI --> TTS --> BULBUL
+  DB[(Upstash Redis<br/>customers, calls, messages,<br/>applications, payments)]
+  UI --> START & STT & CHAT & TTS & END
+  STT --> SAARAS
+  CHAT --> LLM
+  END --> LLM
+  TTS --> BULBUL
+  CHAT <--> TOOLS --> MSG
+  TOOLS & START & END --> DB
+  CRM[CRM, transcripts, outbox,<br/>apply and pay pages] --> DB
 ```
 
-**One turn, step by step**
+| Job | Model or tool |
+| --- | --- |
+| Hearing the customer | Sarvam **Saaras v4**, `codemix` mode, automatic language detection |
+| Conversation, tools, call analytics | Sarvam **Sarvam-105B** (`sarvam-105b-conversations`, falling back to `sarvam-105b`), thinking off where allowed |
+| Speaking | Sarvam **Bulbul v3**, speaker `priya`, streamed sentence by sentence |
+| Detecting speech and interruptions | **Silero VAD v5** in the browser |
+| Knowledge retrieval | **BM25** over 30 FAQs and the card catalogue |
+| Storage | **Upstash Redis** (free tier through Vercel). Without it, data is kept in memory and can disappear. |
 
-1. The browser listens continuously. Silero VAD (running locally with ONNX Runtime Web) detects when you start and stop talking and cuts out that utterance.
-2. `/api/stt` sends the audio to **Saaras v4** in `codemix` mode with automatic language detection, so "mera EMI kab due hai" comes back with English words in English and Hindi words in Devanagari.
-3. `/api/chat` sends the conversation to **Sarvam-105B** with three tools. The model may call tools several times (look up the annual fee, then recommend cards) before writing the reply. Tool results are the only source of product facts.
-4. The reply is split into sentences. `/api/tts` voices each with **Bulbul v3** in parallel, and the browser plays them in order, so speech starts after the first sentence instead of the whole reply.
-5. If you speak while the agent is talking, the browser stops playback and starts a new turn.
+**Customer matching:** the same customer is found by mobile number first (records merge if one person used two browsers), then by a browser ID. The network city is only a hint that Riya asks the customer to confirm. The IP is shown to staff only when there is no mobile number.
 
-**Which model does what**
+**Sales funnel stages:** New lead → Engaged → Interested → Application sent → Application submitted → Converted (fee paid). Callback scheduled and Not interested are shown alongside. The stage only moves forward, except to *not interested*.
 
-| Job | Model | Why |
+## Setup
+
+### Environment variables
+
+| Name | Needed | What for |
 | --- | --- | --- |
-| Hearing the customer | Sarvam **Saaras v4** (`saaras:v4`, mode `codemix`, language `unknown`) | Indian-language and mixed-language recognition with auto language detection |
-| Conversation, reasoning, tool calls | Sarvam **Sarvam-105B** (`sarvam-105b-conversations`, falling back to `sarvam-105b`) | Conversational variant tuned for real-time dialogue and natural Indic replies; supports function calling. Thinking is turned off where the API allows, for lower latency |
-| Speaking | Sarvam **Bulbul v3** (`bulbul:v3`, speaker `priya`) | Natural Indian voices; language picked from the reply's script (Devanagari → `hi-IN`, otherwise `en-IN`) |
-| Detecting speech and interruptions | **Silero VAD v5** (open source, in the browser) | Fast, free, no audio leaves the browser until an utterance is complete |
-| Knowledge retrieval | **BM25** keyword search (in code) | 35 short documents don't need a vector database; the tool interface lets you swap in embeddings later |
+| `SARVAM_API_KEY` | Yes | Sarvam API |
+| `KV_REST_API_URL`, `KV_REST_API_TOKEN` | Recommended | Upstash Redis. These are added automatically when you connect Upstash in Vercel → Storage |
+| `CRM_PASSCODE` | Optional | Locks the CRM, transcripts and outbox behind a passcode |
+| `RESEND_API_KEY`, `RESEND_FROM` | Optional | Sends real emails. Without it, emails are simulated and shown in the outbox |
 
-## Run locally
+### Deploy on Vercel
 
-Requirements: Node 20+ and a Sarvam API key from [dashboard.sarvam.ai](https://dashboard.sarvam.ai).
+1. Import the GitHub repo in Vercel (framework: Next.js) and add `SARVAM_API_KEY`.
+2. **Storage → Create → Upstash (Redis) → free plan → Connect** to this project, then **Redeploy**.
+3. Optional: add `CRM_PASSCODE`.
+
+### Run locally
 
 ```bash
 npm install
-cp .env.example .env.local   # then put your key in SARVAM_API_KEY
-npm run dev                  # open http://localhost:3000
-npm test                     # unit tests for retrieval, recommender, lead capture
+cp .env.example .env.local   # add SARVAM_API_KEY
+npm run dev                  # http://localhost:3000
+npm test                     # unit tests
 ```
-
-## Deploy on Vercel
-
-1. Push this repo to GitHub.
-2. In Vercel: **Add New → Project → Import** the repo. Framework is detected as Next.js; keep the defaults.
-3. Under **Environment Variables**, add `SARVAM_API_KEY`.
-4. Deploy. The build step copies the VAD and ONNX files into `public/vad` automatically.
-
-Use Chrome or Edge. Headphones give the cleanest barge-in, though echo cancellation is on.
 
 ## Project layout
 
 ```
-app/page.tsx            Voice UI: VAD, turn handling, barge-in, transcript, agent activity, latency
-app/api/stt/route.ts    Saaras speech-to-text
-app/api/chat/route.ts   Agent loop with Sarvam-105B and tool calling
-app/api/tts/route.ts    Bulbul text-to-speech
-lib/prompt.ts           Persona, conversation flow, objection playbook, guardrails
-lib/tools.ts            Tool definitions: knowledge search, recommender, lead capture
-lib/knowledge.ts        Sample card catalogue and FAQ (fictional bank)
-lib/retrieval.ts        BM25 search
-tests/agent.test.ts     Unit tests
+app/page.tsx                 Aakash Bank homepage
+app/talk/page.tsx            Voice and chat UI, compliance monitor, follow-ups, call summary
+app/crm/…                    CRM list with funnel; customer detail
+app/calls/…                  Transcripts with analytics and compliance log
+app/inbox/page.tsx           SMS and email outbox
+app/apply/[id]/page.tsx      Pre-filled application (simulated DigiLocker, MITC, consents)
+app/pay/[id]/page.tsx        Mock payment page
+app/api/call/start|end       Call lifecycle and analytics
+app/api/chat/route.ts        Agent loop and pre-speech compliance guard
+lib/prompt.ts                Persona, call structure, closing ladder, never-say and never-ask lists
+lib/compliance.ts            Rules, checks, masking, live rule state
+lib/greetings.ts             Time-of-day greetings and disclosures in 4 languages; contact details
+lib/tools.ts                 Agent tools
+lib/analytics.ts             Post-call summary, sentiment and willingness scoring
+lib/store.ts                 Redis storage (memory fallback) and the CRM data model
+lib/messaging.ts             SMS (simulated) and email
+middleware.ts                Optional staff passcode
 ```
 
 ## Known limits and next steps
 
-- **Latency:** each turn makes three HTTP calls (about 2–3 seconds end to end, shown in the UI). Next step: Sarvam's streaming speech-to-text and text-to-speech over WebSockets, or a LiveKit pipeline with Sarvam plugins.
-- **Leads** are shown in the UI and optionally POSTed to `LEAD_WEBHOOK_URL`; production would write to a CRM after OTP verification.
-- **Telephony:** the same agent could run on phone lines through Sarvam Voice Agents (Samvaad) or a SIP integration.
-- **Evaluation:** add a scripted test set of conversations (objections, Hindi, edge cases) scored for accuracy and compliance before any real deployment.
+- **SMS** is simulated: real SMS in India needs DLT registration and approved templates.
+- **Payments** are simulated: production would use a payment gateway's payment links and webhooks.
+- **Identity:** production would verify the mobile with an OTP, entered by the customer on a web page and never spoken, and do KYC through DigiLocker or Video KYC.
+- **Latency:** next step is Sarvam's streaming speech-to-text and streaming LLM output into the voice.
+- **Telephony:** the same agent can run on phone lines through Sarvam's voice agent platform or SIP.
+- **Evaluation:** a scripted test set of conversations, scored for accuracy, compliance and conversion, before any real launch.

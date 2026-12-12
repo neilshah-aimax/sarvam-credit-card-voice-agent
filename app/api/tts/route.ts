@@ -1,33 +1,37 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest } from "next/server";
 import { MODELS, cleanForSpeech, sarvam, ttsLanguageFor } from "@/lib/sarvam";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-// Text-to-speech: Bulbul voices one sentence at a time, so the browser can
-// start playing the first sentence while later ones are still being generated.
-export async function POST(req: NextRequest) {
-  const t0 = Date.now();
-  try {
-    const { text, languageHint } = (await req.json()) as { text?: string; languageHint?: string };
-    const clean = cleanForSpeech(text ?? "").slice(0, 2400);
-    if (!clean) return NextResponse.json({ error: "No text" }, { status: 400 });
+// Text-to-speech with STREAMING: Bulbul's audio is piped straight to the
+// browser as it is generated, so playback starts after the first bytes arrive
+// instead of after the whole clip. The browser plays it with a plain <audio>
+// element pointing at this URL.
+export async function GET(req: NextRequest) {
+  const params = req.nextUrl.searchParams;
+  if (params.get("warm")) return new Response(null, { status: 204 }); // keeps the function warm
 
-    const res = await sarvam().textToSpeech.convert({
-      text: clean,
-      language_code: ttsLanguageFor(clean, languageHint) as never,
+  const text = cleanForSpeech(params.get("text") ?? "").slice(0, 1200);
+  if (!text) return new Response("No text", { status: 400 });
+  const hint = params.get("lang") ?? undefined;
+
+  try {
+    const res = await sarvam().textToSpeech.convertStream({
+      text,
+      language_code: ttsLanguageFor(text, hint) as never,
       model: MODELS.tts as never,
       speaker: MODELS.ttsSpeaker as never,
       pace: 1.05,
-      speech_sample_rate: 24000 as never,
-      output_audio_codec: "mp3" as never,
       enable_preprocessing: true,
+      enable_cached_responses: true,
+      output_audio_codec: "mp3" as never,
     });
-    const audio = res.audios?.[0];
-    if (!audio) return NextResponse.json({ error: "No audio returned" }, { status: 502 });
-    return NextResponse.json({ audio, mime: "audio/mpeg", ms: Date.now() - t0 });
+    return new Response(res.stream(), {
+      headers: { "Content-Type": "audio/mpeg", "Cache-Control": "no-store" },
+    });
   } catch (err) {
     console.error("TTS error", err);
-    return NextResponse.json({ error: "Text-to-speech failed" }, { status: 502 });
+    return new Response("Text-to-speech failed", { status: 502 });
   }
 }

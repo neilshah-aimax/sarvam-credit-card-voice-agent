@@ -1,61 +1,59 @@
 // Tools the LLM can call. Facts (fees, eligibility, rules) come from these tools,
-// never from the model's memory, so the agent can't invent product terms.
+// never from the model's memory. Tools that touch personal data or create an
+// application enforce the compliance rules in code, not just in the prompt.
 
 import { CARDS, type Card } from "./knowledge.ts";
 import { search } from "./retrieval.ts";
-
-export type Lead = {
-  leadId: string;
-  type: "application" | "callback";
-  name: string;
-  mobile: string;
-  city?: string;
-  employment?: string;
-  incomeRange?: string;
-  card?: string;
-  preferredTime?: string;
-  language?: string;
-  notes?: string;
-  consent: boolean;
-  createdAt: string;
-};
+import { event } from "./compliance.ts";
+import { sendMessage } from "./messaging.ts";
+import { advanceStage, db, mergeCustomers, newId, type Call, type Customer } from "./store.ts";
+import { CONTACT } from "./greetings.ts";
 
 export type ToolEvent =
   | { kind: "faq"; query: string; hits: string[] }
   | { kind: "recommend"; profile: Record<string, unknown>; cards: string[] }
-  | { kind: "lead"; lead: Lead };
+  | { kind: "profile"; fields: Record<string, string> }
+  | { kind: "application"; id: string; card: string; link: string; channel: string; to: string }
+  | { kind: "payment"; id: string; amount: number; link: string; channel: string; to: string }
+  | { kind: "callback"; time: string }
+  | { kind: "info"; card: string; channel: string; to: string }
+  | { kind: "end"; reason: string };
+
+export type ToolContext = {
+  customer: Customer;
+  call: Call;
+  baseUrl: string;
+  feesDisclosed: boolean;
+  events: ToolEvent[];
+  ended: boolean;
+};
+
+/** Kept for the lead card in the UI */
+export type Lead = { leadId: string; type: string; name: string; mobile: string; card?: string; city?: string; preferredTime?: string };
+
+const channelProp = { type: "string", enum: ["sms", "email"], description: "How to send it; default sms" };
 
 export const TOOL_SPECS = [
   {
     type: "function" as const,
     function: {
       name: "search_knowledge_base",
-      description:
-        "Search the bank's credit card FAQ and product terms. Use it for ANY question about fees, interest, charges, eligibility, documents, rewards, lounge, forex, EMI, limits, application process, security or policies. Always use the returned facts; never guess numbers.",
-      parameters: {
-        type: "object",
-        properties: { query: { type: "string", description: "The customer's question in English, e.g. 'annual fee travel card'" } },
-        required: ["query"],
-      },
+      description: "Search the bank's credit card FAQ and product terms. Use it for ANY question about fees, interest, charges, eligibility, documents, rewards, lounge, forex, EMI, limits, process, security or policies.",
+      parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"] },
     },
   },
   {
     type: "function" as const,
     function: {
       name: "recommend_cards",
-      description:
-        "Get the best-fit credit cards for the customer's profile, with eligibility checked. Call this once you know at least their main spending habits and roughly their income or employment.",
+      description: "Get best-fit eligible cards (and the ones the customer is NOT eligible for). Call once you know spending habits and income range or employment; call again when facts change.",
       parameters: {
         type: "object",
         properties: {
-          spend_categories: {
-            type: "array",
-            items: { type: "string" },
-            description: "What they spend on most, e.g. ['online shopping','travel','fuel','groceries','dining']",
-          },
-          monthly_income_inr: { type: "number", description: "Approximate net monthly income in rupees, if known" },
+          spend_categories: { type: "array", items: { type: "string" } },
+          monthly_income_inr: { type: "number", description: "Approximate net monthly income; use the midpoint of the range they gave" },
           employment: { type: "string", enum: ["salaried", "self-employed", "student", "other", "unknown"] },
-          has_credit_history: { type: "boolean", description: "False if they have never had a loan or credit card" },
+          has_credit_history: { type: "boolean", description: "False ONLY if they said they never had a loan or credit card" },
           travels_often: { type: "boolean" },
         },
         required: ["spend_categories"],
@@ -65,26 +63,68 @@ export const TOOL_SPECS = [
   {
     type: "function" as const,
     function: {
-      name: "capture_lead",
-      description:
-        "Start an application or book a callback. Only call AFTER the customer has explicitly agreed to share details and be contacted. Never collect PAN, Aadhaar, OTP, card numbers or bank account numbers.",
+      name: "update_customer",
+      description: "Save what the customer told you (name, city, profile). Mobile number or email are saved ONLY with consent=true after the customer explicitly agreed.",
       parameters: {
         type: "object",
         properties: {
-          type: { type: "string", enum: ["application", "callback"] },
           name: { type: "string" },
-          mobile: { type: "string", description: "10-digit Indian mobile number" },
           city: { type: "string" },
+          mobile: { type: "string", description: "10-digit Indian mobile" },
+          email: { type: "string" },
+          consent: { type: "boolean", description: "True only if the customer explicitly agreed to share contact details and be contacted" },
           employment: { type: "string" },
           income_range: { type: "string" },
-          card: { type: "string", description: "Card the customer is interested in" },
-          preferred_time: { type: "string", description: "For callbacks: preferred day and time" },
-          language: { type: "string", description: "Language the customer prefers" },
-          notes: { type: "string", description: "Short summary of needs and objections, for the specialist" },
-          consent: { type: "boolean", description: "True only if the customer explicitly agreed" },
+          spend_categories: { type: "string", description: "Comma separated" },
+          existing_card: { type: "string" },
+          travel: { type: "string" },
+          interested_card: { type: "string" },
         },
-        required: ["type", "name", "mobile", "consent"],
       },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
+      name: "create_application",
+      description: "Create a pre-filled application from this call and send the secure link. Only after fees were stated and the customer explicitly said yes to applying.",
+      parameters: {
+        type: "object",
+        properties: { card: { type: "string" }, customer_confirmed: { type: "boolean" }, channel: channelProp },
+        required: ["card", "customer_confirmed"],
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
+      name: "send_payment_link",
+      description: "Send a secure payment link for the card's joining fee (or the fixed deposit for the Starter Secured Card) when the customer asks for it or agrees.",
+      parameters: { type: "object", properties: { card: { type: "string" }, channel: channelProp }, required: ["card"] },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
+      name: "schedule_callback",
+      description: "Book a callback from a card specialist (9 AM to 8 PM only) with the customer's consent.",
+      parameters: { type: "object", properties: { preferred_time: { type: "string" }, topic: { type: "string" } }, required: ["preferred_time"] },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
+      name: "send_info",
+      description: "Send the customer the card's key details and fees by SMS or email, with consent.",
+      parameters: { type: "object", properties: { card: { type: "string" }, channel: channelProp }, required: ["card"] },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
+      name: "end_call",
+      description: "Call this right after your closing message (thank you and contact details) to end the call.",
+      parameters: { type: "object", properties: { reason: { type: "string" } }, required: ["reason"] },
     },
   },
 ];
@@ -105,19 +145,27 @@ export function recommendCards(args: RecommendArgs) {
 
   const eligible = (c: Card) => {
     if (noHistory) return c.minCreditScore === null;
-    if (income === undefined) return true; // unknown income: show, but flag eligibility
+    if (income === undefined) return c.minCreditScore === null || c.annualFee <= 500;
     const annual = income * 12;
     return selfEmployed ? annual >= c.minAnnualIncomeSelfEmployed : income >= c.minMonthlyIncomeSalaried;
   };
-
   const score = (c: Card) => {
     let s = 0;
     for (const cat of cats) for (const tag of c.bestFor) if (tag.includes(cat) || cat.includes(tag)) s += 2;
     if (args.travels_often && c.bestFor.includes("travel")) s += 3;
-    if (income !== undefined && c.minMonthlyIncomeSalaried <= income) s += c.minMonthlyIncomeSalaried / 100000; // prefer the richest card they qualify for
+    if (income !== undefined && c.minMonthlyIncomeSalaried <= income) s += c.minMonthlyIncomeSalaried / 100000;
     return s;
   };
-
+  const notEligible = CARDS.filter((c) => !eligible(c)).map((c) => ({
+    name: c.name,
+    reason: noHistory
+      ? "Needs a credit history; customer has none"
+      : income === undefined
+        ? "Income range not known yet"
+        : selfEmployed
+          ? `Needs ITR income of Rs ${c.minAnnualIncomeSelfEmployed.toLocaleString("en-IN")}+ a year`
+          : `Needs net income of Rs ${c.minMonthlyIncomeSalaried.toLocaleString("en-IN")}+ a month`,
+  }));
   const ranked = CARDS.filter(eligible)
     .map((c) => ({ c, s: score(c) }))
     .sort((a, b) => b.s - a.s)
@@ -133,78 +181,199 @@ export function recommendCards(args: RecommendArgs) {
         c.minCreditScore === null
           ? "No credit history needed; needs a fixed deposit of Rs 10,000 or more"
           : `Salaried Rs ${c.minMonthlyIncomeSalaried.toLocaleString("en-IN")}+ a month or self-employed ITR Rs ${c.minAnnualIncomeSelfEmployed.toLocaleString("en-IN")}+ a year; credit score about ${c.minCreditScore}+`,
-      income_check: income === undefined ? "Income not confirmed yet - confirm before promising eligibility" : "Meets the income guideline",
     }));
-
   return {
     recommendations: ranked,
-    note: "Approval is subject to the bank's credit assessment and documents. Never promise approval.",
+    not_eligible: notEligible,
+    note: "Pitch only cards in recommendations, with their fees. Never pitch a not_eligible card. Never promise approval.",
   };
 }
 
-function newLeadId() {
-  return "AKB-" + Math.random().toString(36).slice(2, 8).toUpperCase();
+function findCard(name: string | undefined): Card | undefined {
+  if (!name) return undefined;
+  const n = name.toLowerCase();
+  return CARDS.find((c) => c.name.toLowerCase() === n) ?? CARDS.find((c) => n.includes(c.id.split("-")[0]) || c.name.toLowerCase().includes(n) || n.includes(c.name.toLowerCase().replace("aakash ", "").replace(" card", "")));
 }
 
-export async function runTool(name: string, rawArgs: string, events: ToolEvent[]): Promise<string> {
+function contactFor(customer: Customer, channel: string | undefined): { channel: "sms" | "email"; to: string } | null {
+  if (channel === "email" && customer.email) return { channel: "email", to: customer.email };
+  if (customer.mobile) return { channel: "sms", to: customer.mobile };
+  if (customer.email) return { channel: "email", to: customer.email };
+  return null;
+}
+
+const NEED_CONTACT = JSON.stringify({
+  ok: false,
+  error: "No consented mobile number or email yet. Ask for consent and the mobile number (or email), call update_customer with consent=true, then try again.",
+});
+
+export async function runTool(name: string, rawArgs: string, ctx: ToolContext): Promise<string> {
   let args: Record<string, unknown> = {};
   try {
     args = rawArgs ? JSON.parse(rawArgs) : {};
   } catch {
     return JSON.stringify({ error: "Arguments were not valid JSON" });
   }
+  const { customer, call, events } = ctx;
+  call.toolLog.push(`${name}(${rawArgs.slice(0, 200)})`);
 
   if (name === "search_knowledge_base") {
     const query = String(args.query ?? "");
     const hits = search(query, 3);
     events.push({ kind: "faq", query, hits: hits.map((h) => h.title) });
-    if (!hits.length) return JSON.stringify({ results: [], note: "Nothing found. Say you will check with a specialist; do not guess." });
+    if (!hits.length) return JSON.stringify({ results: [], note: "Nothing found. Say a specialist will confirm; do not guess." });
     return JSON.stringify({ results: hits.map((h) => h.text) });
   }
 
   if (name === "recommend_cards") {
     const result = recommendCards(args as RecommendArgs);
     events.push({ kind: "recommend", profile: args, cards: result.recommendations.map((r) => r.name) });
+    customer.stage = advanceStage(customer.stage, "interested");
     return JSON.stringify(result);
   }
 
-  if (name === "capture_lead") {
-    if (args.consent !== true) {
-      return JSON.stringify({ ok: false, error: "No explicit consent. Ask the customer for consent first." });
+  if (name === "update_customer") {
+    const saved: Record<string, string> = {};
+    const str = (k: string) => (args[k] !== undefined && args[k] !== null && String(args[k]).trim() ? String(args[k]).trim() : undefined);
+    if (str("name")) customer.name = saved.name = str("name")!;
+    if (str("city")) customer.city = saved.city = str("city")!;
+    for (const k of ["employment", "income_range", "spend_categories", "existing_card", "travel", "interested_card"]) {
+      const v = str(k);
+      if (v) customer.profile[k] = saved[k] = v;
     }
-    const mobile = String(args.mobile ?? "").replace(/\D/g, "").slice(-10);
-    if (!/^[6-9]\d{9}$/.test(mobile)) {
-      return JSON.stringify({ ok: false, error: "Mobile number must be a valid 10-digit Indian number. Ask the customer to repeat it slowly." });
+    const wantsContact = str("mobile") || str("email");
+    if (wantsContact && args.consent !== true) {
+      call.compliance.push(event("consent_personal_data", "prevented", "Tried to save contact details without recorded consent.", "Blocked; Riya asks for consent first."));
+      return JSON.stringify({ ok: false, error: "Consent not recorded. Ask: 'Do I have your consent to take your mobile number to send you the details?' then call again with consent=true." });
     }
-    const lead: Lead = {
-      leadId: newLeadId(),
-      type: args.type === "callback" ? "callback" : "application",
-      name: String(args.name ?? ""),
-      mobile,
-      city: args.city ? String(args.city) : undefined,
-      employment: args.employment ? String(args.employment) : undefined,
-      incomeRange: args.income_range ? String(args.income_range) : undefined,
-      card: args.card ? String(args.card) : undefined,
-      preferredTime: args.preferred_time ? String(args.preferred_time) : undefined,
-      language: args.language ? String(args.language) : undefined,
-      notes: args.notes ? String(args.notes) : undefined,
-      consent: true,
+    if (str("mobile")) {
+      const mobile = str("mobile")!.replace(/\D/g, "").slice(-10);
+      if (!/^[6-9]\d{9}$/.test(mobile)) return JSON.stringify({ ok: false, error: "Not a valid 10-digit Indian mobile number. Ask the customer to repeat it slowly." });
+      const existing = await db.findCustomerByMobile(mobile);
+      if (existing && existing.id !== customer.id) {
+        // Same person calling again from a new device: merge into the existing record.
+        const merged = await mergeCustomers(existing, customer);
+        Object.assign(customer, merged);
+        call.customerId = merged.id;
+      }
+      customer.mobile = saved.mobile = mobile;
+      await db.linkMobile(mobile, customer.id);
+    }
+    if (str("email")) customer.email = saved.email = str("email")!;
+    if (args.consent === true) customer.profile.contact_consent = saved.contact_consent = new Date().toISOString();
+    if (Object.keys(saved).length) customer.stage = advanceStage(customer.stage, "engaged");
+    events.push({ kind: "profile", fields: saved });
+    return JSON.stringify({ ok: true, saved });
+  }
+
+  if (name === "create_application") {
+    const card = findCard(String(args.card ?? "")) ?? findCard(customer.profile.interested_card);
+    if (!card) return JSON.stringify({ ok: false, error: "Unknown card. Use the exact card name." });
+    if (args.customer_confirmed !== true) {
+      call.compliance.push(event("explicit_consent_card", "prevented", "Application attempted without the customer's explicit yes.", "Blocked; Riya must ask for explicit confirmation."));
+      return JSON.stringify({ ok: false, error: "The customer has not explicitly agreed to apply. Ask clearly and wait for a yes." });
+    }
+    if (!ctx.feesDisclosed) {
+      call.compliance.push(event("fee_disclosure", "prevented", "Application attempted before fees were stated.", "Blocked; Riya states joining fee, annual fee and interest first."));
+      return JSON.stringify({ ok: false, error: `State the fees first: joining fee Rs ${card.joiningFee} + GST, annual fee Rs ${card.annualFee} + GST (${card.feeWaiver}), and that interest of 3.6% a month applies only if the bill isn't paid in full. Then confirm the customer still wants to apply.` });
+    }
+    const contact = contactFor(customer, args.channel as string | undefined);
+    if (!contact) return NEED_CONTACT;
+    const app = {
+      id: newId("APP"),
+      customerId: customer.id,
+      callId: call.id,
+      card: card.name,
+      fields: {
+        name: customer.name ?? "",
+        mobile: customer.mobile ?? "",
+        email: customer.email ?? "",
+        city: customer.city ?? "",
+        employment: customer.profile.employment ?? "",
+        income_range: customer.profile.income_range ?? "",
+        language: call.language,
+      },
+      status: "sent" as const,
       createdAt: new Date().toISOString(),
     };
-    events.push({ kind: "lead", lead });
-
-    const hook = process.env.LEAD_WEBHOOK_URL;
-    if (hook) {
-      fetch(hook, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(lead) }).catch(() => {});
-    }
-    return JSON.stringify({
-      ok: true,
-      lead_id: lead.leadId,
-      next_step:
-        lead.type === "application"
-          ? "A secure application link will be sent by SMS to the mobile number (simulated in this demo)."
-          : `A card specialist will call at the preferred time (simulated in this demo).`,
+    await db.saveApplication(app);
+    const link = `${ctx.baseUrl}/apply/${app.id}`;
+    await sendMessage({
+      customerId: customer.id,
+      channel: contact.channel,
+      to: contact.to,
+      kind: "application",
+      link,
+      body: `Aakash Bank: Dear ${customer.name ?? "Customer"}, your ${card.name} application is pre-filled from your call with Riya. Complete it securely here: ${link} . Fees: joining Rs ${card.joiningFee} + GST, annual Rs ${card.annualFee} + GST. We never ask for OTP or PIN on calls. Help: ${CONTACT.phone}.`,
     });
+    customer.stage = advanceStage(customer.stage, "application_sent");
+    customer.profile.interested_card = card.name;
+    events.push({ kind: "application", id: app.id, card: card.name, link, channel: contact.channel, to: contact.to });
+    return JSON.stringify({ ok: true, application_id: app.id, sent_to: contact.channel, note: "Tell the customer the secure link has been sent and the form is pre-filled; documents and identity checks are completed only in the form." });
+  }
+
+  if (name === "send_payment_link") {
+    const card = findCard(String(args.card ?? "")) ?? findCard(customer.profile.interested_card);
+    if (!card) return JSON.stringify({ ok: false, error: "Unknown card." });
+    const contact = contactFor(customer, args.channel as string | undefined);
+    if (!contact) return NEED_CONTACT;
+    const secured = card.minCreditScore === null;
+    const amount = secured ? 10000 : Math.round(card.joiningFee * 1.18);
+    const purpose = secured ? `Fixed deposit for ${card.name}` : `Joining fee for ${card.name} (incl. 18% GST)`;
+    if (!secured && card.joiningFee === 0) return JSON.stringify({ ok: false, error: "This card has no joining fee, so no payment is needed." });
+    const pay = { id: newId("PAY"), customerId: customer.id, amount, purpose, status: "pending" as const, createdAt: new Date().toISOString() };
+    await db.savePayment(pay);
+    const link = `${ctx.baseUrl}/pay/${pay.id}`;
+    await sendMessage({
+      customerId: customer.id,
+      channel: contact.channel,
+      to: contact.to,
+      kind: "payment",
+      link,
+      body: `Aakash Bank: Pay Rs ${amount.toLocaleString("en-IN")} (${purpose}) securely here: ${link} . Aakash Bank will never ask for your OTP or PIN on a call.`,
+    });
+    events.push({ kind: "payment", id: pay.id, amount, link, channel: contact.channel, to: contact.to });
+    return JSON.stringify({ ok: true, amount, purpose, sent_to: contact.channel });
+  }
+
+  if (name === "schedule_callback") {
+    const contact = contactFor(customer, "sms");
+    if (!contact) return NEED_CONTACT;
+    const time = String(args.preferred_time ?? "");
+    customer.profile.callback = time;
+    await sendMessage({
+      customerId: customer.id,
+      channel: contact.channel,
+      to: contact.to,
+      kind: "callback",
+      body: `Aakash Bank: Your callback with a card specialist is booked for ${time}. To change it, call ${CONTACT.phone} (${CONTACT.hours}).`,
+    });
+    customer.stage = advanceStage(customer.stage, "callback");
+    events.push({ kind: "callback", time });
+    return JSON.stringify({ ok: true, booked_for: time });
+  }
+
+  if (name === "send_info") {
+    const card = findCard(String(args.card ?? "")) ?? findCard(customer.profile.interested_card);
+    if (!card) return JSON.stringify({ ok: false, error: "Unknown card." });
+    const contact = contactFor(customer, args.channel as string | undefined);
+    if (!contact) return NEED_CONTACT;
+    await sendMessage({
+      customerId: customer.id,
+      channel: contact.channel,
+      to: contact.to,
+      kind: "info",
+      link: `${ctx.baseUrl}/#cards`,
+      body: `Aakash Bank: ${card.name} - ${card.tagline}. Joining fee Rs ${card.joiningFee} + GST, annual fee Rs ${card.annualFee} + GST (${card.feeWaiver}). Details: ${ctx.baseUrl}/#cards . Questions: ${CONTACT.phone}.`,
+    });
+    events.push({ kind: "info", card: card.name, channel: contact.channel, to: contact.to });
+    return JSON.stringify({ ok: true });
+  }
+
+  if (name === "end_call") {
+    ctx.ended = true;
+    events.push({ kind: "end", reason: String(args.reason ?? "") });
+    return JSON.stringify({ ok: true, note: "The call will end after your closing line is spoken. Reply with nothing further." });
   }
 
   return JSON.stringify({ error: `Unknown tool ${name}` });

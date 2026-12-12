@@ -1,99 +1,157 @@
 import { NextRequest, NextResponse } from "next/server";
-import { GREETING, SYSTEM_PROMPT } from "@/lib/prompt";
-import { MODELS, cleanForSpeech } from "@/lib/sarvam";
-import { TOOL_SPECS, runTool, type ToolEvent } from "@/lib/tools";
+import { SYSTEM_PROMPT, turnInstructions } from "@/lib/prompt";
+import { CARDS } from "@/lib/knowledge";
+import { cleanForSpeech } from "@/lib/sarvam";
+import { callLLM, type Msg } from "@/lib/llm";
+import { runTool, type ToolContext, type ToolEvent } from "@/lib/tools";
+import {
+  checkAgentReply,
+  complianceState,
+  countDeclines,
+  customerAskedForHuman,
+  customerWasAbusive,
+  event,
+  feesMentioned,
+  ruleTitle,
+  scrubCustomerText,
+} from "@/lib/compliance";
+import { db } from "@/lib/store";
+import { CONTACT } from "@/lib/greetings";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 30;
+export const maxDuration = 45;
 
-type Msg = {
-  role: "system" | "user" | "assistant" | "tool";
-  content: string | null;
-  tool_calls?: { id: string; type: "function"; function: { name: string; arguments: string } }[];
-  tool_call_id?: string;
-};
-
-const ENDPOINT = process.env.SARVAM_CHAT_URL ?? "https://api.sarvam.ai/v2/chat/completions";
-let workingAttempt = 0;
-
-async function callLLM(messages: Msg[]): Promise<{ message: Msg; model: string }> {
-  const key = process.env.SARVAM_API_KEY;
-  if (!key) throw new Error("SARVAM_API_KEY is not set");
-
-  // Try the voice-tuned model first with thinking off (lowest latency);
-  // fall back gracefully if a parameter or model isn't accepted.
-  const attempts: Record<string, unknown>[] = [
-    { model: MODELS.llm, reasoning_effort: "none" },
-    { model: MODELS.llm },
-    { model: MODELS.llmFallback, reasoning_effort: "none" },
-    { model: MODELS.llmFallback },
-  ];
-  // Start from the last configuration that worked, so failed options aren't retried every turn.
-  const ordered = [...attempts.slice(workingAttempt), ...attempts.slice(0, workingAttempt)];
-  let lastErr = "";
-  for (const extra of ordered) {
-    const res = await fetch(ENDPOINT, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "api-subscription-key": key },
-      body: JSON.stringify({
-        messages,
-        tools: TOOL_SPECS,
-        tool_choice: "auto",
-        temperature: 0.4,
-        max_tokens: 600,
-        ...extra,
-      }),
-    });
-    if (res.ok) {
-      const data = await res.json();
-      const message = data?.choices?.[0]?.message as Msg | undefined;
-      if (message) {
-        workingAttempt = attempts.indexOf(extra);
-        return { message, model: String(extra.model) };
-      }
-      lastErr = "Empty response";
-      continue;
-    }
-    lastErr = `${res.status} ${await res.text()}`;
-    if (res.status === 403 || res.status === 429) break; // bad key or rate limit: retrying won't help
-  }
-  throw new Error(`LLM call failed: ${lastErr.slice(0, 500)}`);
+export async function GET() {
+  return new Response(null, { status: 204 }); // warm-up ping
 }
+
+const SAFE_FALLBACK: Record<string, string> = {
+  "en-IN": "I'm sorry, let me put that differently. How else may I help you with our credit cards today?",
+  "hi-IN": "माफ़ कीजिए, मैं इसे दूसरे तरीके से कहती हूँ। credit card के बारे में मैं आपकी और कैसे मदद कर सकती हूँ?",
+  "mr-IN": "माफ करा, मी हे वेगळ्या प्रकारे सांगते. credit card बद्दल मी तुम्हाला आणखी कशी मदत करू शकते?",
+  "gu-IN": "માફ કરશો, હું આ બીજી રીતે કહું. credit card વિશે હું આપની બીજી કઈ રીતે મદદ કરી શકું?",
+};
 
 export async function POST(req: NextRequest) {
   const t0 = Date.now();
   try {
-    const body = (await req.json()) as { history?: { role: "user" | "assistant"; content: string }[] };
-    const history = (body.history ?? []).slice(-24).filter((m) => m.content?.trim());
+    const body = (await req.json()) as { callId?: string; message?: string; currentLanguage?: string };
+    const call = body.callId ? await db.getCall(body.callId) : null;
+    if (!call) return NextResponse.json({ error: "Call not found. Please start a new conversation." }, { status: 404 });
+    const customer = await db.getCustomer(call.customerId);
+    if (!customer) return NextResponse.json({ error: "Customer not found." }, { status: 404 });
 
-    const messages: Msg[] = [
-      { role: "system", content: SYSTEM_PROMPT },
-      { role: "assistant", content: GREETING },
-      ...history.map((m) => ({ role: m.role, content: m.content })),
-    ];
+    const newEvents: typeof call.compliance = [];
+    const raw = String(body.message ?? "").slice(0, 2000);
 
+    // 1. Customer-side checks: mask restricted data, note abuse or a request for a human.
+    const { clean, found } = scrubCustomerText(raw);
+    if (found.length)
+      newEvents.push(event("no_sensitive_data", "prevented", `Customer started sharing ${found.join(", ")}.`, "Removed from the transcript and never sent to the AI model; Riya apologised and asked them not to share it."));
+    if (customerWasAbusive(clean))
+      newEvents.push(event("professional_language", "info", "Customer used abusive language.", "Riya stayed calm and professional and offered a specialist."));
+    const askedHuman = customerAskedForHuman(clean);
+    call.transcript.push({ role: "user", content: clean, at: new Date().toISOString() });
+
+    const declines = countDeclines(call.transcript);
+    const priorFees = call.transcript.some((t) => t.role === "assistant" && feesMentioned(t.content));
+    const lang = body.currentLanguage ?? call.language;
+
+    const proto = req.headers.get("x-forwarded-proto") ?? "https";
+    const host = req.headers.get("host") ?? "localhost:3000";
     const events: ToolEvent[] = [];
-    let model = MODELS.llm;
-    // Agent loop: the model may call tools (knowledge search, recommendations,
-    // lead capture) several times before it produces the spoken reply.
-    for (let step = 0; step < 5; step++) {
+    const ctx: ToolContext = { customer, call, baseUrl: `${proto}://${host}`, feesDisclosed: priorFees, events, ended: false };
+
+    const system =
+      SYSTEM_PROMPT +
+      "\n\n" +
+      turnInstructions({
+        preferred: call.language,
+        current: lang,
+        interestCardName: CARDS.find((c) => c.id === call.interestCard)?.name,
+        guessedCity: customer.city ? undefined : call.city,
+        knownName: customer.name,
+        declines,
+        sensitiveShared: found,
+      }) +
+      (customer.name ? `\nCustomer name on record: ${customer.name}.` : "") +
+      (customer.city ? ` City on record: ${customer.city}.` : "") +
+      (customer.mobile ? " Consented mobile on record." : " No consented contact details yet.");
+
+    const messages: Msg[] = [{ role: "system", content: system }, ...call.transcript.slice(-30).map((t) => ({ role: t.role, content: t.content }) as Msg)];
+
+    // 2. Agent loop with tools.
+    let reply = "";
+    let model = "";
+    for (let step = 0; step < 6; step++) {
       const { message, model: used } = await callLLM(messages);
       model = used;
       const calls = message.tool_calls ?? [];
       if (!calls.length) {
-        const reply = cleanForSpeech(message.content ?? "") || "Sorry, could you say that again?";
-        return NextResponse.json({ reply, events, model, ms: Date.now() - t0 });
+        reply = cleanForSpeech(message.content ?? "");
+        break;
       }
       messages.push({ role: "assistant", content: message.content ?? "", tool_calls: calls });
-      for (const call of calls) {
-        const result = await runTool(call.function.name, call.function.arguments, events);
-        messages.push({ role: "tool", tool_call_id: call.id, content: result });
+      for (const c of calls) {
+        const result = await runTool(c.function.name, c.function.arguments, ctx);
+        messages.push({ role: "tool", tool_call_id: c.id, content: result });
+      }
+      if (ctx.ended && message.content?.trim()) {
+        reply = cleanForSpeech(message.content);
+        break;
       }
     }
+    if (!reply) reply = SAFE_FALLBACK[lang] ?? SAFE_FALLBACK["en-IN"];
+
+    // 3. Pre-speech guard: block and rewrite any reply that breaks a rule.
+    const pitching = CARDS.some((c) => reply.includes(c.name) || reply.includes(c.name.replace("Aakash ", "")));
+    let violations = checkAgentReply(reply, { declines, pitchingCard: pitching && !ctx.ended });
+    if (violations.length) {
+      for (const v of violations) newEvents.push(event(v.rule, "prevented", v.detail, "Blocked before it was spoken; Riya's reply was rewritten."));
+      const fix = await callLLM(
+        [
+          ...messages,
+          { role: "assistant", content: reply },
+          {
+            role: "system",
+            content: `Your last draft broke these rules: ${violations.map((v) => ruleTitle(v.rule)).join("; ")}. Write a replacement reply in the same language that follows all rules${declines >= 2 ? ", stops selling, thanks the customer and gives the contact number " + CONTACT.phone : ""}. Reply with the replacement text only.`,
+          },
+        ],
+        { tools: false, maxTokens: 300 },
+      ).catch(() => null);
+      const fixed = cleanForSpeech(fix?.message.content ?? "");
+      violations = fixed ? checkAgentReply(fixed, { declines, pitchingCard: false }) : violations;
+      reply = fixed && !violations.length ? fixed : SAFE_FALLBACK[lang] ?? SAFE_FALLBACK["en-IN"];
+    }
+
+    call.transcript.push({ role: "assistant", content: reply, at: new Date().toISOString() });
+    call.compliance.push(...newEvents);
+
+    const humanOffered = askedHuman ? /(specialist|callback|call back|human|विशेषज्ञ|कॉल बैक|स्पेशलिस्ट|તજજ્ઞ|specialist)/i.test(reply) : false;
+    if (askedHuman) call.toolLog.push(`human_requested(offered=${humanOffered})`);
+
+    const state = complianceState(call.transcript, {
+      events: call.compliance,
+      consentGiven: Boolean(customer.profile.contact_consent),
+      feesDisclosed: priorFees || feesMentioned(reply),
+      applicationCreated: events.some((e) => e.kind === "application"),
+      ended: ctx.ended,
+      humanRequested: call.toolLog.some((l) => l.startsWith("human_requested")),
+      humanOffered: call.toolLog.some((l) => l === "human_requested(offered=true)"),
+    });
+
+    await db.saveCall(call);
+    await db.saveCustomer(customer);
+
     return NextResponse.json({
-      reply: "Let me have a specialist call you back on that. Would that be okay?",
+      reply,
+      userText: clean,
       events,
+      compliance: { state, events: call.compliance },
+      newCompliance: newEvents,
+      ended: ctx.ended,
+      customer: { name: customer.name, city: customer.city, stage: customer.stage },
       model,
       ms: Date.now() - t0,
     });

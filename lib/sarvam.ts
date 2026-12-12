@@ -20,24 +20,7 @@ export const MODELS = {
   ttsSpeaker: process.env.SARVAM_TTS_SPEAKER ?? "priya",
 };
 
-const SCRIPT_TO_LANG: [RegExp, string][] = [
-  [/[ऀ-ॿ]/, "hi-IN"], // Devanagari (Hindi/Marathi rendered as hi-IN voice)
-  [/[ঀ-৿]/, "bn-IN"],
-  [/[਀-੿]/, "pa-IN"],
-  [/[઀-૿]/, "gu-IN"],
-  [/[଀-୿]/, "od-IN"],
-  [/[஀-௿]/, "ta-IN"],
-  [/[ఀ-౿]/, "te-IN"],
-  [/[ಀ-೿]/, "kn-IN"],
-  [/[ഀ-ൿ]/, "ml-IN"],
-];
-
-/** Pick a TTS language from the script of the text the agent will speak. */
-export function ttsLanguageFor(text: string, hint?: string): string {
-  if (hint === "mr-IN" && /[ऀ-ॿ]/.test(text)) return "mr-IN";
-  for (const [re, lang] of SCRIPT_TO_LANG) if (re.test(text)) return lang;
-  return "en-IN";
-}
+export { ttsLanguageFor, languageOfText } from "./lang.ts";
 
 /** Remove anything that shouldn't be spoken (reasoning tags, markdown). */
 export function cleanForSpeech(text: string): string {
