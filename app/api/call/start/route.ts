@@ -76,7 +76,23 @@ export async function POST(req: NextRequest) {
     if (usableCallback) {
       usableCallback.status = "completed";
       usableCallback.completedCallId = call.id;
+      const ringing = usableCallback.attempts?.[usableCallback.attempts.length - 1];
+      if (body.answered && ringing?.result === "ringing") {
+        ringing.result = "answered";
+        ringing.reached = true;
+        ringing.callId = call.id;
+      }
       await db.saveCallback(usableCallback);
+    } else if (customer.name || customer.mobile) {
+      // The customer said they would call us back: this call is that call.
+      const promised = (await db.listCallbacks()).find(
+        (b) => b.customerId === customer!.id && b.direction === "customer_calls" && (b.status === "scheduled" || b.status === "reminder_sent") && Date.now() > Date.parse(b.dueAt) - 3 * 3600_000,
+      );
+      if (promised) {
+        promised.status = "completed";
+        promised.completedCallId = call.id;
+        await db.saveCallback(promised);
+      }
     }
     customer.callIds = [call.id, ...customer.callIds];
     await db.saveCall(call);

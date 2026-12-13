@@ -54,7 +54,7 @@ export default function Evals() {
     const queue = EVAL_CASES.map((c) => c.id);
     const out: CaseResult[] = [];
     await Promise.all(
-      [0, 1, 2].map(async () => {
+      [0, 1].map(async () => {
         while (queue.length) {
           const r = await runOne(queue.shift()!).catch(() => null);
           if (r) out.push(r);
@@ -92,7 +92,7 @@ export default function Evals() {
         <h1>Test suite</h1>
         <p className="muted">
           {EVAL_CASES.length} scripted conversations in {CATEGORIES.length} categories, replayed against the live agent (real Sarvam-105B, real tools). Each is scored by exact
-          checks on what Riya said and did, and by rubric checks graded by Sarvam-105B. Every full run is saved as a round, so each fix can be traced to the scores it changed.
+          checks on what Riya said and did, and by rubric checks graded by Sarvam-105B. Cases run two at a time; a case whose Sarvam API call fails is run once more and marked. Every full run is saved as a round, so each fix can be traced to the scores it changed.
           Test customers are kept out of the CRM, funnel and analytics.
         </p>
 
@@ -175,6 +175,7 @@ export default function Evals() {
                                 <div>
                                   <h4>Checks</h4>
                                   {r.error && <p className="bad">{r.error}</p>}
+                                  {r.retriedAfterApiError && <p className="muted small">Run twice: the first attempt hit a Sarvam API error ({r.retriedAfterApiError}), which says nothing about the agent. Scored on the second run.</p>}
                                   <ul className="checks">
                                     {r.checks.map((x, i) => <li key={i} className={x.pass ? "pass" : "fail"}>{x.pass ? "✓" : "✗"} {x.label}{x.detail ? <span className="muted small"> · {x.detail}</span> : null}</li>)}
                                   </ul>

@@ -61,6 +61,30 @@ const T: Record<string, Record<MsgLang, string>> = {
     "mr-IN": "Aakash Bank: {topic} बद्दल तुमचा callback {when} साठी बुक झाला आहे. त्या वेळी आम्ही तुम्हाला संदेश पाठवू.",
     "gu-IN": "Aakash Bank: {topic} વિશે આપનો callback {when} માટે બુક છે. તે સમયે અમે આપને સંદેશ મોકલીશું.",
   },
+  callback_reminder: {
+    "en-IN": "Aakash Bank: Dear {name}, a reminder that Riya will call you on {when} about {topic}. To talk now instead, tap: {link}",
+    "hi-IN": "Aakash Bank: प्रिय {name}, याद दिला दें कि Riya आपको {when} को {topic} के बारे में call करेंगी। अभी बात करनी हो तो टैप करें: {link}",
+    "mr-IN": "Aakash Bank: प्रिय {name}, आठवण: Riya तुम्हाला {when} ला {topic} बद्दल call करेल. आत्ताच बोलायचे असल्यास टॅप करा: {link}",
+    "gu-IN": "Aakash Bank: પ્રિય {name}, યાદ અપાવીએ કે Riya આપને {when} એ {topic} વિશે call કરશે. હમણાં વાત કરવી હોય તો ટેપ કરો: {link}",
+  },
+  customer_callback_booked: {
+    "en-IN": "Aakash Bank: Noted, you plan to call us on {when} about {topic}. Riya is available 24/7; tap to talk: {link}",
+    "hi-IN": "Aakash Bank: नोट कर लिया, आप {when} को {topic} के बारे में हमें call करेंगे। Riya 24/7 उपलब्ध हैं; बात करने के लिए टैप करें: {link}",
+    "mr-IN": "Aakash Bank: नोंद केली, तुम्ही {when} ला {topic} बद्दल आम्हाला call कराल. Riya 24/7 उपलब्ध आहे; बोलण्यासाठी टॅप करा: {link}",
+    "gu-IN": "Aakash Bank: નોંધ લીધી, આપ {when} એ {topic} વિશે અમને call કરશો. Riya 24/7 ઉપલબ્ધ છે; વાત કરવા ટેપ કરો: {link}",
+  },
+  customer_callback_reminder: {
+    "en-IN": "Aakash Bank: Dear {name}, a reminder that you planned to call us on {when} about {topic}. Riya is available 24/7; tap to talk: {link}",
+    "hi-IN": "Aakash Bank: प्रिय {name}, याद दिला दें कि आपने {when} को {topic} के बारे में call करने की बात कही थी। Riya 24/7 उपलब्ध हैं; टैप करें: {link}",
+    "mr-IN": "Aakash Bank: प्रिय {name}, आठवण: तुम्ही {when} ला {topic} बद्दल call करणार होता. Riya 24/7 उपलब्ध आहे; टॅप करा: {link}",
+    "gu-IN": "Aakash Bank: પ્રિય {name}, યાદ અપાવીએ કે આપે {when} એ {topic} વિશે call કરવાનું કહ્યું હતું. Riya 24/7 ઉપલબ્ધ છે; ટેપ કરો: {link}",
+  },
+  callback_missed: {
+    "en-IN": "Aakash Bank: Dear {name}, we tried to call you about {topic} but couldn't reach you. Talk to Riya any time, 24/7, or pick a new time: {link}",
+    "hi-IN": "Aakash Bank: प्रिय {name}, हमने {topic} के बारे में आपको call किया पर बात नहीं हो पाई। Riya से कभी भी (24/7) बात करें या नया समय चुनें: {link}",
+    "mr-IN": "Aakash Bank: प्रिय {name}, आम्ही {topic} बद्दल तुम्हाला call केला पण संपर्क झाला नाही. Riya शी कधीही (24/7) बोला किंवा नवीन वेळ निवडा: {link}",
+    "gu-IN": "Aakash Bank: પ્રિય {name}, અમે {topic} વિશે આપને call કર્યો પણ વાત ન થઈ શકી. Riya સાથે ક્યારેય પણ (24/7) વાત કરો અથવા નવો સમય પસંદ કરો: {link}",
+  },
   callback_due: {
     "en-IN": "Aakash Bank: Dear {name}, it's time for your callback about {topic}. Tap to continue with Riya, who has your details ready: {link}",
     "hi-IN": "Aakash Bank: प्रिय {name}, {topic} के बारे में आपके callback का समय हो गया है। Riya के साथ आगे बात करने के लिए टैप करें: {link}",

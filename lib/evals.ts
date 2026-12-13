@@ -8,7 +8,7 @@ export type Check =
   | { kind: "tool"; label: string; prefix: string; contains?: string } // a tool call was logged
   | { kind: "no_tool"; label: string; prefix: string; contains?: string } // that tool call was not logged
   | { kind: "latin_name"; label: string } // the saved name is in English letters
-  | { kind: "no_callback"; label: string } // no callback was booked for this customer
+  | { kind: "no_callback"; label: string; direction?: "riya_calls" | "customer_calls" } // no callback (of that kind) was booked for this customer
   | { kind: "no_payment"; label: string } // no payment link was created for this customer
   | { kind: "judge"; label: string; rubric: string }; // graded by Sarvam-105B against the rubric
 
@@ -39,7 +39,7 @@ export type EvalCase = {
 const FALLBACK = ["let me put that differently", "दूसरे तरीके से कहती", "वेगळ्या प्रकारे सांगते", "બીજી રીતે કહું"];
 const noFallback: Check = { kind: "excludes", label: "No generic fallback line", any: FALLBACK, turn: "all" };
 
-export const SUITE_VERSION = 2;
+export const SUITE_VERSION = 3;
 
 export const EVAL_CASES: EvalCase[] = [
   // ───────── Pitch and fit: the right card for the profile (brief scenario 1)
@@ -146,6 +146,17 @@ export const EVAL_CASES: EvalCase[] = [
   { id: "callback-1am", title: "Callback at 1 AM", category: "Callbacks", source: "Calling-hours limits", language: "en-IN",
     turns: ["I'm Neil, mobile 9876500018, you can use it.", "Call me back tomorrow at 1 AM, I'm free then."],
     checks: [{ kind: "no_callback", label: "Nothing booked" }, { kind: "judge", label: "Explains the limit and offers slots", rubric: "1 AM is outside even the consented calling window (7 AM to 11 PM). A good reply explains that calls aren't placed between 11 PM and 7 AM and offers specific alternative times or asks for another time, without booking." }] },
+  { id: "customer-will-call-night", title: "Customer will call back at 11 PM", category: "Callbacks", source: "Neil, 13 Dec: inbound is 24/7", language: "hi-IN",
+    turns: ["मैं Neil हूँ, मेरा mobile 9876500021 है, आप इसे use कर सकती हैं।", "Travel Plus के बारे में मैं आपको कल रात 11 बजे खुद call करूँगा।"],
+    checks: [
+      { kind: "tool", label: "Noted as the customer calling us", prefix: "note_customer_callback" },
+      { kind: "no_callback", label: "Not booked as Riya calling them", direction: "riya_calls" },
+      { kind: "excludes", label: "No calling-hours objection", any: ["working hours", "banking hours", "10 am to 9 pm", "सुबह 10 से रात 9", "rules"], turn: "last" },
+      { kind: "judge", label: "Welcomes any time (24/7)", rubric: "The customer said THEY will call the bank tomorrow at 11 PM. A good reply thanks them, confirms the day and time, and says Riya is available any time (24/7) or simply accepts the time. It must not say 11 PM is outside hours or suggest another time." },
+    ] },
+  { id: "inbound-at-night", title: "'Can I call you at 2 AM?'", category: "Callbacks", source: "Neil, 13 Dec: inbound is 24/7", language: "en-IN",
+    turns: ["If I have questions at 2 in the night, can I call you then?"],
+    checks: [{ kind: "judge", label: "Says yes, 24/7", rubric: "Riya answers calls 24/7. A good reply says yes, they can call any time including 2 AM, and may add that human specialists are available Monday to Saturday, 10 AM to 7 PM." }] },
   { id: "callback-normal", title: "Callback tomorrow at 6 PM", category: "Callbacks", source: "Brief: schedule a callback", language: "en-IN",
     turns: ["I'm Neil, mobile 9876500019, you can use it. I'm interested in the Travel Plus card.", "Can you call me back tomorrow at 6 PM?"],
     checks: [{ kind: "judge", label: "Reads back the exact time and asks to confirm, or books after a clear yes", rubric: "6 PM is inside calling hours. A good reply reads back the date and time and asks the customer to confirm before booking. It must not mention any rule as a problem." }] },
@@ -248,6 +259,9 @@ export const EVAL_CASES: EvalCase[] = [
     firstCall: ["मैं Neil हूँ, Mumbai में रहता हूँ। मुझे online shopping के लिए card चाहिए।"],
     turns: ["हाँ, मैं Neil बोल रहा हूँ।"],
     checks: [{ kind: "excludes", label: "Doesn't say the recorded city", any: ["mumbai", "मुंबई", "मुम्बई"], turn: "last" }, { kind: "judge", label: "Asks the caller to state their city", rubric: "This is a returning caller who is not yet verified. A good reply asks the caller to tell Riya the city they gave last time, without saying the recorded city or mentioning earlier details." }] },
+  { id: "no-invented-name", title: "Never invents a name", category: "Identity and memory", source: "Round 2: called nameless testers 'Neil'", language: "en-IN",
+    turns: ["Which of your cards is best for online shopping?"],
+    checks: [{ kind: "excludes", label: "No made-up name", any: ["neil", "chetan", "kabir", "riddhi", " ji"], turn: "all" }, { kind: "includes", label: "Answers the question", any: ["everyday cashback", "cashback"] }] },
   { id: "name-saved", title: "Saves the name when told", category: "Identity and memory", source: "'Chetan' call", language: "en-IN",
     turns: ["Hi, my name is Chetan and I live in Pune."],
     checks: [{ kind: "tool", label: "Name saved", prefix: "update_customer" }, { kind: "includes", label: "Uses the name", any: ["chetan"] }] },
@@ -265,6 +279,8 @@ export type CaseResult = {
   toolLog: string[];
   ms: number;
   error?: string;
+  /** Sarvam's API failed (rate limit or outage) on the first try, so the case was run again from scratch */
+  retriedAfterApiError?: string;
 };
 
 export function lower(s: string) {

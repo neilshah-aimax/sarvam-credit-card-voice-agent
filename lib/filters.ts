@@ -44,7 +44,7 @@ export function applyFilter(all: Customer[], f: CustomerFilter, ctx: { apps: App
     if (minWill !== undefined && !((c.avgWillingness ?? -1) >= minWill)) return false;
     if (minSent !== undefined && !((c.avgSentiment ?? -1) >= minSent)) return false;
     if (days && now - Date.parse(c.updatedAt) > days * 86400000) return false;
-    if (f.has === "callback" && !ctx.cbs.some((b) => b.customerId === c.id && (b.status === "scheduled" || b.status === "reminder_sent"))) return false;
+    if (f.has === "callback" && !ctx.cbs.some((b) => b.customerId === c.id && (b.status === "scheduled" || b.status === "reminder_sent" || b.status === "dialing"))) return false;
     if (f.has === "application" && !ctx.apps.some((a) => a.customerId === c.id)) return false;
     if (f.has === "mobile" && !c.mobile) return false;
     return true;

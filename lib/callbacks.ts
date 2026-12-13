@@ -1,10 +1,9 @@
-// Callbacks: booked on a call, reminded at the booked time, resumed with context.
-// In this demo the "callback" is a message at the booked time with a link that reopens the
-// conversation with Riya, who already knows the context. In production the same record would
-// trigger an outbound call from a TRAI-registered number through Sarvam's voice agent platform.
+// Callbacks: booked on a call, confirmed and reminded by SMS, then dialled automatically at the booked time.
+// In this demo the "call" rings the customer's open Aakash Bank page; in production the same dialer would
+// place an outbound call from a TRAI-registered number through Sarvam's voice agent platform.
 
 import { sendMessage } from "./messaging.ts";
-import { db, type Callback } from "./store.ts";
+import { db, type Callback, type PlannedSms } from "./store.ts";
 import { render } from "./templates.ts";
 
 export const CALL_HOURS = { start: 9, end: 20 }; // 9 AM to 8 PM India time
@@ -132,28 +131,214 @@ export function validateCallbackTime(when: Date, now = new Date()): string | nul
   return r.ok ? null : r.error;
 }
 
-/** Send reminders for callbacks that are due. Safe to call often: each callback is reminded once. */
-export async function dispatchDueCallbacks(baseUrl: string, now = new Date()) {
-  const due = (await db.listCallbacks()).filter((c) => c.status === "scheduled" && Date.parse(c.dueAt) <= now.getTime());
-  const sent: string[] = [];
-  for (const cb of due) {
-    await remind(cb, baseUrl);
-    sent.push(cb.id);
-  }
-  return sent;
+// ───────────────────────── The callback loop ─────────────────────────
+// Runs every few minutes (GitHub Actions), on every staff page load, and every few seconds while any
+// customer page is open (the ring poll). Each run is idempotent: it only does what is due.
+//
+// Riya calls (riya_calls):
+//   booked → confirmation SMS → reminder SMS 30 min before → at the time, the dialer rings the customer
+//   → up to 3 attempts, 10 minutes apart, each ringing for 60 seconds → answered (completed) or missed
+//   → "we couldn't reach you" SMS.
+// Customer calls (customer_calls): the customer said they will call Riya at a time.
+//   noted → confirmation SMS → reminder SMS before the time → completed when they call in, or marked
+//   "didn't call" 2 hours after the time so staff can follow up. Riya answers 24/7, so any time is fine.
+//
+// Messages go out only between 10 AM and 9 PM India time. One that falls outside waits for 10 AM
+// (the bank's courtesy rule; service messages the customer asked for are not restricted by TRAI).
+
+export const SMS_HOURS = { start: 600, end: 1260 }; // 10 AM to 9 PM, minutes after midnight IST
+export const RING_MS = 60_000;
+export const RETRY_GAP_MS = 10 * 60_000;
+export const MAX_ATTEMPTS = 3;
+export const REMINDER_LEAD_MS = 30 * 60_000;
+export const NO_SHOW_AFTER_MS = 2 * 60 * 60_000;
+
+const IST = 330 * 60_000;
+export const inSmsHours = (d: Date) => {
+  const { minutes } = indiaParts(d);
+  return minutes >= SMS_HOURS.start && minutes < SMS_HOURS.end;
+};
+/** The first moment at or after d when messages may go out (d itself if within hours, else the next 10 AM). */
+export function nextSmsMoment(d: Date) {
+  if (inSmsHours(d)) return d;
+  const ist = new Date(d.getTime() + IST);
+  const day = Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate());
+  let ten = day + 10 * 3600_000 - IST;
+  if (ten <= d.getTime()) ten += 24 * 3600_000;
+  return new Date(ten);
+}
+/** The last good moment before d to send a message: d itself within hours, otherwise 8:45 PM on the
+ *  evening before d (the same evening for a late-night time, the previous evening for an early-morning one). */
+function lastSmsMomentBefore(d: Date) {
+  if (inSmsHours(d)) return d;
+  const ist = new Date(d.getTime() + IST);
+  const day = Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate());
+  let close = day + (20 * 60 + 45) * 60_000 - IST;
+  if (close > d.getTime()) close -= 24 * 3600_000;
+  return new Date(close);
 }
 
-export async function remind(cb: Callback, baseUrl: string) {
+/** Which SMS a new callback gets, and when. No message goes out between 9 PM and 10 AM India time. */
+export function planSms(dueAt: Date, now = new Date()): PlannedSms[] {
+  const plan: PlannedSms[] = [];
+  const due = dueAt.getTime();
+  // Reminder: 30 minutes before. If that is at night, at 8:45 PM the evening before the callback; if
+  // that has already passed (booked late at night), when messages open at 10 AM, if still in time.
+  let reminder: PlannedSms | null = null;
+  const target = new Date(due - REMINDER_LEAD_MS);
+  if (target.getTime() > now.getTime()) {
+    if (inSmsHours(target)) reminder = { kind: "reminder", at: target.toISOString() };
+    else {
+      const evening = lastSmsMomentBefore(target);
+      if (evening.getTime() > now.getTime()) reminder = { kind: "reminder", at: evening.toISOString(), note: "30 minutes before falls between 9 PM and 10 AM, so the reminder goes at 8:45 PM the evening before." };
+      else {
+        const open = nextSmsMoment(now);
+        if (open.getTime() < due - 15 * 60_000) reminder = { kind: "reminder", at: open.toISOString(), note: "Held until messages open at 10 AM." };
+      }
+    }
+  }
+  // Confirmation: straight away within hours, otherwise at 10 AM. Dropped if the reminder goes within
+  // the hour anyway, or if it could only arrive after the callback.
+  const conf = nextSmsMoment(now);
+  const held = conf.getTime() !== now.getTime();
+  const confTooLate = conf.getTime() >= due - 15 * 60_000;
+  const confRedundant = reminder && Math.abs(Date.parse(reminder.at) - conf.getTime()) < 60 * 60_000;
+  if (!confTooLate && !confRedundant) plan.push({ kind: "confirmation", at: conf.toISOString(), note: held ? "Noted outside 10 AM to 9 PM, so the confirmation waits until 10 AM." : undefined });
+  if (reminder) plan.push(reminder);
+  // Booked at night for early the next morning: nothing could go out in time, so confirm now. The
+  // customer is on the call and asked for it, so this is a reply, not an unsolicited message.
+  if (!plan.length && due - now.getTime() > 15 * 60_000)
+    plan.push({ kind: "confirmation", at: now.toISOString(), note: "Sent straight away: the time is before 10 AM, so a held message would arrive too late." });
+  return plan;
+}
+
+const isOpen = (c: Callback) => c.status === "scheduled" || c.status === "reminder_sent" || c.status === "dialing";
+
+async function sendPlanned(cb: Callback, item: PlannedSms, baseUrl: string) {
   const customer = await db.getCustomer(cb.customerId);
+  if (!customer?.mobile && !customer?.email) {
+    item.skipped = "No consented mobile or email";
+    return;
+  }
+  const lang = customer.language ?? cb.language;
+  const inbound = cb.direction === "customer_calls";
+  const kind =
+    item.kind === "missed_call" ? "callback_missed"
+    : item.kind === "confirmation" ? (inbound ? "customer_callback_booked" : "callback_booked")
+    : inbound ? "customer_callback_reminder" : "callback_reminder";
   const link = `${baseUrl}/talk?callback=${cb.id}`;
-  const name = customer?.name ?? "Customer";
-  // In the customer's preferred language (chosen at the start of their last call, or on request).
-  const lang = customer?.language ?? cb.language;
-  const body = render(cb.specialist ? "callback_due_specialist" : "callback_due", lang, { name, topic: cb.topic });
-  const common = { customerId: cb.customerId, kind: "callback" as const, link, body, ref: { type: "cb" as const, id: cb.id }, language: lang };
-  if (customer?.mobile) await sendMessage({ ...common, channel: "sms", to: customer.mobile });
-  if (customer?.email) await sendMessage({ ...common, channel: "email", to: customer.email });
-  cb.status = "reminder_sent";
-  cb.reminderSentAt = new Date().toISOString();
+  const body = render(kind, lang, { name: customer.name ?? "Customer", topic: cb.topic, when: formatIndia(cb.dueAt) });
+  const channel = customer.mobile ? ("sms" as const) : ("email" as const);
+  const msg = await sendMessage({ customerId: cb.customerId, kind: "callback", channel, to: (customer.mobile ?? customer.email)!, link, body, ref: { type: "cb", id: cb.id }, language: lang });
+  item.sentAt = new Date().toISOString();
+  item.messageId = msg.id;
+  if (item.kind === "reminder") {
+    cb.reminderSentAt = item.sentAt;
+    if (cb.status === "scheduled") cb.status = "reminder_sent";
+  }
+}
+
+/** One pass of the loop. Returns what it did, for the scheduler's log. */
+export async function dispatchDueCallbacks(baseUrl: string, now = new Date()) {
+  const done: string[] = [];
+  const t = now.getTime();
+  for (const cb of await db.listCallbacks()) {
+    if (!isOpen(cb) && !cb.sms?.some((m) => m.kind === "missed_call" && !m.sentAt && !m.skipped)) continue;
+    let changed = false;
+    cb.sms ??= [];
+    // Older bookings made before the loop existed: give them a reminder plan too.
+    if (!cb.sms.length && isOpen(cb) && Date.parse(cb.dueAt) > t) {
+      cb.sms = planSms(new Date(cb.dueAt), now).filter((m) => m.kind === "reminder");
+      changed = true;
+    }
+
+    // 1. Messages that are due.
+    for (const m of cb.sms) {
+      if (m.sentAt || m.skipped || Date.parse(m.at) > t) continue;
+      if (m.kind !== "missed_call" && !isOpen(cb)) { m.skipped = "Callback no longer open"; changed = true; continue; }
+      if (!inSmsHours(now) && m.kind !== "confirmation") { m.at = nextSmsMoment(now).toISOString(); m.note = "Held until 10 AM."; changed = true; continue; }
+      await sendPlanned(cb, m, baseUrl);
+      done.push(`${cb.id}: ${m.kind} SMS`);
+      changed = true;
+    }
+
+    // 2. The customer said they'd call: mark a no-show two hours after the time.
+    if (cb.direction === "customer_calls" && isOpen(cb) && t - Date.parse(cb.dueAt) > NO_SHOW_AFTER_MS) {
+      cb.status = "missed";
+      cb.outcome = "The customer didn't call at the time they gave. Staff can follow up within calling hours.";
+      done.push(`${cb.id}: customer did not call`);
+      changed = true;
+    }
+
+    // 3. Riya calls: the dialer.
+    if ((cb.direction ?? "riya_calls") === "riya_calls" && isOpen(cb) && Date.parse(cb.dueAt) <= t) {
+      cb.attempts ??= [];
+      const last = cb.attempts[cb.attempts.length - 1];
+      // Close a ring that has run its 60 seconds (or that the customer declined).
+      if (last?.result === "ringing") {
+        const off = await db.getFlag(`ringoff:${cb.id}:${cb.attempts.length}`);
+        if (off === "declined") { last.result = "declined"; changed = true; }
+        else if (t - Date.parse(last.at) > RING_MS + 5_000) { last.result = "no_answer"; changed = true; }
+      }
+      const ringing = cb.attempts[cb.attempts.length - 1]?.result === "ringing";
+      const lastAt = cb.attempts.length ? Date.parse(cb.attempts[cb.attempts.length - 1].at) : 0;
+      const declinedNow = cb.attempts[cb.attempts.length - 1]?.result === "declined";
+      if (!ringing) {
+        const window = canCallNow(now, cb);
+        const giveUp = (why: string) => {
+          cb.status = "missed";
+          cb.outcome = why;
+          cb.sms!.push({ kind: "missed_call", at: nextSmsMoment(now).toISOString(), note: inSmsHours(now) ? undefined : "Held until 10 AM." });
+          done.push(`${cb.id}: missed (${why})`);
+          changed = true;
+        };
+        if (declinedNow) giveUp("The customer declined the call.");
+        else if (cb.requested === "Staff: call now" && cb.attempts.length >= 1) giveUp("No answer to the staff call.");
+        else if (cb.attempts.length >= MAX_ATTEMPTS) giveUp(`No answer after ${MAX_ATTEMPTS} attempts, ${RETRY_GAP_MS / 60000} minutes apart.`);
+        else if (!window.ok) giveUp(cb.attempts.length ? `No answer, and calling hours ended before the next attempt.` : `Calling wasn't allowed at the booked time: ${window.reason}`);
+        else if (!lastAt || t - lastAt >= RETRY_GAP_MS) {
+          cb.attempts.push({ at: now.toISOString(), result: "ringing" });
+          cb.status = "dialing";
+          await db.setFlag(`ring:${cb.customerId}`, JSON.stringify({ callbackId: cb.id, topic: cb.topic, at: t, attempt: cb.attempts.length }));
+          done.push(`${cb.id}: dialing (attempt ${cb.attempts.length})`);
+          changed = true;
+        }
+      }
+    }
+    if (changed) await db.saveCallback(cb);
+  }
+  return done;
+}
+
+/** Plan a new callback's messages and send any that are due now (the confirmation, within hours). */
+export async function startSmsPlan(cb: Callback, baseUrl: string, now = new Date()) {
+  cb.sms = planSms(new Date(cb.dueAt), now);
+  for (const m of cb.sms) if (Date.parse(m.at) <= now.getTime()) await sendPlanned(cb, m, baseUrl);
+  await db.saveCallback(cb);
+  return cb.sms;
+}
+
+/** Throttled pass for hot paths (the ring poll): at most once every 15 seconds across the app. */
+export async function tickCallbacks(baseUrl: string) {
+  const last = Number((await db.getFlag("loop:last")) ?? 0);
+  if (Date.now() - last < 15_000) return [];
+  await db.setFlag("loop:last", String(Date.now()));
+  return dispatchDueCallbacks(baseUrl);
+}
+
+/** Staff "Send reminder now". */
+export async function remind(cb: Callback, baseUrl: string) {
+  cb.sms ??= [];
+  const item: PlannedSms = { kind: "reminder", at: new Date().toISOString(), note: "Sent by staff" };
+  cb.sms.push(item);
+  await sendPlanned(cb, item, baseUrl);
   await db.saveCallback(cb);
 }
+
+// A callback time in the customer's message: the tools, not the model's memory, decide what's possible.
+const CALLBACK_WORDS = /(call ?back|call me|call you|ring me|कॉल ?बैक|call कर|कॉल कर|फ़ोन कर|फोन कर|call करा|फोन करा|કૉલ|call કર|ફોન કર)/i;
+const TIME_WORDS = /(\b\d{1,2}(:\d{2})?\s*(am|pm|a\.m|p\.m|o'?clock)\b|\d{1,2}\s*(बजे|वाजता|વાગ્યે)|\b(noon|midnight|tonight|tomorrow|today|morning|evening|night|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|कल|आज रात|रात|सुबह|शाम|उद्या|रविवार|सोमवार|શનિવાર|રવિવાર|કાલે|આવતીકાલે|સાંજે|રાત્રે)/i;
+export function namesCallbackTime(latest: string, previous: string) {
+  return TIME_WORDS.test(latest) && (CALLBACK_WORDS.test(latest) || CALLBACK_WORDS.test(previous));
+}
+

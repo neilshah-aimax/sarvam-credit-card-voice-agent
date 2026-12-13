@@ -9,7 +9,7 @@ import { usePathname } from "next/navigation";
 
 const STAFF = ["/console", "/monitor", "/crm", "/calls", "/analytics", "/callbacks", "/followups", "/decisions", "/inbox", "/staff-login"];
 
-type Ring = { callbackId: string; topic: string; reason: string };
+type Ring = { callbackId: string; topic: string; reason: string; attempt?: number };
 
 function visitorId() {
   try {
@@ -75,8 +75,9 @@ export function IncomingCall() {
       try {
         const d = await (await fetch(`/api/ring?visitorId=${encodeURIComponent(v)}`, { cache: "no-store" })).json();
         if (!alive) return;
-        if (d.ring && shownRef.current !== d.ring.callbackId) {
-          shownRef.current = d.ring.callbackId;
+        const key = d.ring ? `${d.ring.callbackId}:${d.ring.attempt ?? 0}` : "";
+        if (d.ring && shownRef.current !== key) {
+          shownRef.current = key;
           setRing(d.ring);
         }
       } catch {
@@ -112,7 +113,7 @@ export function IncomingCall() {
   }, [ring]);
 
   const close = (action: "declined" | "missed") => {
-    if (ring) void fetch("/api/ring", { method: "POST", body: JSON.stringify({ visitorId: visitorId(), callbackId: ring.callbackId, action }) }).catch(() => {});
+    if (ring) void fetch("/api/ring", { method: "POST", body: JSON.stringify({ visitorId: visitorId(), callbackId: ring.callbackId, attempt: ring.attempt ?? 0, action }) }).catch(() => {});
     setRing(null);
   };
 

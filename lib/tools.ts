@@ -8,9 +8,15 @@ import { search } from "./retrieval.ts";
 import { event } from "./compliance.ts";
 import { sendMessage } from "./messaging.ts";
 import { render, type TemplateKind } from "./templates.ts";
-import { addJourney, advanceStage, db, mergeCustomers, newId, type Application, type Call, type Customer, type Message, type Payment } from "./store.ts";
+import { addJourney, advanceStage, db, mergeCustomers, newId, type Application, type Call, type Callback, type Customer, type Message, type Payment, type PlannedSms } from "./store.ts";
 import { CONTACT } from "./greetings.ts";
-import { checkCallbackSlot, formatIndia, parseIndiaLocal } from "./callbacks.ts";
+import { checkCallbackSlot, formatIndia, parseIndiaLocal, startSmsPlan } from "./callbacks.ts";
+
+/** What the customer will receive, in words Riya can repeat. */
+function smsSummary(plan: PlannedSms[]) {
+  if (!plan.length) return "No messages planned.";
+  return plan.map((m) => `${m.kind} ${m.sentAt ? "sent now" : `at ${formatIndia(m.at)}`}${m.note ? ` (${m.note})` : ""}`).join("; ");
+}
 import { confirmIdentity, firstName, nameProblem, sameName } from "./identity.ts";
 
 /** Names are stored in English letters. If the model passes a name in Devanagari or Gujarati
@@ -217,6 +223,22 @@ export const TOOL_SPECS = [
           outside_hours_consent: { type: "boolean", description: "True only after the customer confirmed they want Riya to call at a time outside 10 AM to 9 PM" },
         },
         required: ["when_india", "topic", "customer_agreed"],
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
+      name: "note_customer_callback",
+      description: "Note that the CUSTOMER will call Aakash Bank back at a time they named (e.g. 'I'll call you tomorrow at 11 pm'). Riya answers calls 24/7, so any time is fine and nothing needs checking. A reminder SMS is planned if they have a consented mobile. Do not use schedule_callback for this: that is for Riya calling them.",
+      parameters: {
+        type: "object",
+        properties: {
+          when_india: { type: "string", description: "Exact India local date and time, format YYYY-MM-DDTHH:mm" },
+          as_said: { type: "string", description: "The time in the customer's words" },
+          topic: { type: "string", description: "What they will call about" },
+        },
+        required: ["when_india", "topic"],
       },
     },
   },
@@ -690,22 +712,44 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
       status: "scheduled" as const,
       createdAt: new Date().toISOString(),
     };
-    await db.saveCallback(cb);
     const label = formatIndia(when);
     customer.profile.callback = label;
-    await sendMessage({
-      customerId: customer.id,
-      channel: contact.channel,
-      to: contact.to,
-      kind: "callback",
-      body: render("callback_booked", customer.language, { topic, when: label }),
-      baseUrl: ctx.baseUrl,
-      ref: { type: "cb", id: cb.id },
-      language: customer.language,
-    });
+    const plan = await startSmsPlan({ ...cb, direction: "riya_calls" }, ctx.baseUrl);
     customer.stage = advanceStage(customer.stage, "callback");
     events.push({ kind: "callback", time: label });
-    return JSON.stringify({ ok: true, booked_for: label, caller: specialist ? "a specialist" : "Riya (AI)", outside_default_hours_with_consent: check.outsideDefaultHours, reference: cb.id, note: "Confirm the day, time and who will call back in words." });
+    return JSON.stringify({ ok: true, booked_for: label, caller: specialist ? "a specialist" : "Riya (AI)", outside_default_hours_with_consent: check.outsideDefaultHours, reference: cb.id, messages: smsSummary(plan), note: "Confirm the day, time and who will call back in words, and that they'll get a reminder message before it." });
+  }
+
+  if (name === "note_customer_callback") {
+    // The customer says THEY will call back. Riya answers 24/7, so any time is fine; nothing to check.
+    const when = parseIndiaLocal(String(args.when_india ?? ""));
+    if (!when) return JSON.stringify({ ok: false, error: "Give when_india as YYYY-MM-DDTHH:mm in India time, worked out from the current date and time. If they gave no time, just thank them; nothing needs noting." });
+    if (when.getTime() < Date.now() - 5 * 60_000) return JSON.stringify({ ok: false, error: "That time has already passed. Check the date with the customer." });
+    const topic = String(args.topic ?? customer.profile.interested_card ?? "credit cards").slice(0, 120);
+    const cb: Callback = {
+      id: newId("CB"),
+      customerId: customer.id,
+      callId: call.id,
+      dueAt: when.toISOString(),
+      requested: String(args.as_said ?? "").slice(0, 80),
+      topic,
+      card: customer.profile.interested_card,
+      language: call.language,
+      direction: "customer_calls",
+      status: "scheduled",
+      createdAt: new Date().toISOString(),
+    };
+    await db.saveCallback(cb);
+    const label = formatIndia(when);
+    const hasContact = Boolean(customer.mobile || customer.email);
+    const plan = hasContact ? await startSmsPlan(cb, ctx.baseUrl) : [];
+    events.push({ kind: "callback", time: label });
+    return JSON.stringify({
+      ok: true,
+      noted_for: label,
+      messages: hasContact ? smsSummary(plan) : "No consented mobile number, so no reminder can be sent. You may ask once whether they'd like a reminder by SMS (with consent to use their number).",
+      note: "Thank them, confirm the day and time, and say Riya is available 24/7, so they can call any time. Do not mention calling hours.",
+    });
   }
 
   if (name === "send_info") {

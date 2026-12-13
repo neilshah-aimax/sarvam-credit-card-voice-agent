@@ -807,7 +807,7 @@ export default function Talk() {
                   ))}
                 </ul>
               )}
-              <p className="small">Questions? Call {CONTACT.phone} ({CONTACT.hours}) or see our <a href="/help">credit card FAQs</a>.</p>
+              <p className="small">Riya is here 24/7. To speak to a person, call {CONTACT.phone} ({CONTACT.hours}) or see our <a href="/help">credit card FAQs</a>.</p>
             </div>
           )}
         </div>
@@ -890,7 +890,7 @@ export default function Talk() {
           )}
 
           <p className="muted small">
-            Questions? <a href="/help">Credit card FAQs</a> · {CONTACT.phone} ({CONTACT.hours})
+            Riya: 24/7 · <a href="/help">Credit card FAQs</a> · Customer care {CONTACT.phone} ({CONTACT.hours})
           </p>
           <p className="muted small">Demo only: Aakash Bank and its cards are fictional. Please don&apos;t share real personal details.</p>
         </aside>

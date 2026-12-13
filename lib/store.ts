@@ -96,10 +96,37 @@ export type Callback = {
   specialist?: boolean;
   /** The customer explicitly asked for, and confirmed, a time outside the default 10 AM to 9 PM window */
   outsideHoursConsent?: boolean;
-  status: "scheduled" | "reminder_sent" | "completed" | "cancelled";
+  status: "scheduled" | "reminder_sent" | "dialing" | "completed" | "missed" | "cancelled";
   reminderSentAt?: string;
   completedCallId?: string;
+  /** riya_calls (default): the bank calls the customer. customer_calls: the customer said they will call Riya. */
+  direction?: "riya_calls" | "customer_calls";
+  /** Auto-dial attempts at the booked time (riya_calls only) */
+  attempts?: CallAttempt[];
+  /** SMS planned for this callback and when each goes out (outside 10 AM to 9 PM they wait for the window) */
+  sms?: PlannedSms[];
+  /** Why the callback ended as missed */
+  outcome?: string;
   createdAt: string;
+};
+
+export type CallAttempt = {
+  at: string;
+  result: "ringing" | "answered" | "no_answer" | "declined";
+  /** The customer's page received the ring (false: no Aakash Bank page was open to ring) */
+  reached?: boolean;
+  callId?: string;
+};
+
+export type PlannedSms = {
+  kind: "confirmation" | "reminder" | "missed_call";
+  /** When it is due to go out (ISO) */
+  at: string;
+  /** Why it waits, e.g. "held until 10 AM: no messages between 9 PM and 10 AM" */
+  note?: string;
+  sentAt?: string;
+  messageId?: string;
+  skipped?: string;
 };
 
 export type TurnMetrics = { at: string; stt?: number; sttServer?: number; audio?: number; llm?: number; ttsFirst?: number; total?: number; lang?: string; merged?: boolean; typed?: boolean };

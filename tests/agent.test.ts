@@ -10,7 +10,7 @@ import { checkAgentReply, scrubCustomerText, countDeclines, complianceState } fr
 import { openingLine, partOfDay } from "../lib/greetings.ts";
 import { advanceStage } from "../lib/store.ts";
 import { toSpeech, indianWords } from "../lib/speech.ts";
-import { checkCallbackSlot, parseIndiaLocal, validateCallbackTime } from "../lib/callbacks.ts";
+import { checkCallbackSlot, parseIndiaLocal, validateCallbackTime, planSms, dispatchDueCallbacks, namesCallbackTime } from "../lib/callbacks.ts";
 import { confirmIdentity, identityContext, normCity, sameName, nameProblem, firstName } from "../lib/identity.ts";
 import { runMigrations } from "../lib/migrations.ts";
 import { render } from "../lib/templates.ts";
@@ -20,7 +20,7 @@ import { pendingItems, sendReminder } from "../lib/nudges.ts";
 import { decide, parseIncome, runDecision, acceptOffer, activateCard } from "../lib/underwriting.ts";
 import { CARDS } from "../lib/knowledge.ts";
 import { walkTree } from "../lib/cardTree.ts";
-import { db, type Call, type Customer } from "../lib/store.ts";
+import { db, newId as newIdForTest, type Call, type Customer } from "../lib/store.ts";
 import { remediate } from "../lib/remediation.ts";
 
 test("FAQ search finds fee, lounge, score and document answers", () => {
@@ -347,4 +347,72 @@ test("guard: warnings never to share an OTP are not treated as asking for it", (
   ])
     assert.ok(!checkAgentReply(r, ctx).some((v) => v.rule === "no_sensitive_data"), r);
   assert.ok(checkAgentReply("Could you please tell me the OTP you just received?", ctx).some((v) => v.rule === "no_sensitive_data"));
+});
+
+const ist = (s: string) => parseIndiaLocal(s)!;
+const istClock = (iso: string) => new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(iso));
+
+test("SMS plan: confirmation now and reminder 30 minutes before, within hours", () => {
+  const p = planSms(ist("2026-12-14T18:00"), ist("2026-12-14T15:00"));
+  assert.deepEqual(p.map((m) => [m.kind, istClock(m.at)]), [["confirmation", "14, 15:00"], ["reminder", "14, 17:30"]]);
+});
+
+test("SMS plan: booked at night for tomorrow evening waits until 10 AM", () => {
+  const p = planSms(ist("2026-12-15T18:00"), ist("2026-12-14T23:30"));
+  assert.deepEqual(p.map((m) => [m.kind, istClock(m.at)]), [["confirmation", "15, 10:00"], ["reminder", "15, 17:30"]]);
+});
+
+test("SMS plan: an 11 PM callback is reminded at 8:45 PM, never at night", () => {
+  const p = planSms(ist("2026-12-14T23:00"), ist("2026-12-14T15:00"));
+  assert.deepEqual(p.map((m) => [m.kind, istClock(m.at)]), [["confirmation", "14, 15:00"], ["reminder", "14, 20:45"]]);
+});
+
+test("SMS plan: booked at 11 PM for 7:30 AM confirms straight away (a held message would be too late)", () => {
+  const p = planSms(ist("2026-12-15T07:30"), ist("2026-12-14T23:00"));
+  assert.equal(p.length, 1);
+  assert.equal(p[0].kind, "confirmation");
+  assert.equal(istClock(p[0].at), "14, 23:00");
+});
+
+test("Callback loop: dials at the time, retries twice 10 minutes apart, then sends a missed-call SMS", async () => {
+  const cust = { id: newIdForTest("CUS"), visitorIds: [], language: "en-IN", stage: "callback" as const, profile: {}, callIds: [], mobile: "9876500999", name: "Asha", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+  await db.saveCustomer(cust);
+  const due = ist("2026-12-14T18:00");
+  const cb = { id: newIdForTest("CB"), customerId: cust.id, callId: "", dueAt: due.toISOString(), requested: "6 pm", topic: "Travel Plus", language: "en-IN", status: "scheduled" as const, direction: "riya_calls" as const, sms: [], createdAt: new Date().toISOString() };
+  await db.saveCallback(cb);
+  const at = (min: number) => new Date(due.getTime() + min * 60_000);
+  await dispatchDueCallbacks("https://x", at(0));
+  let c = (await db.getCallback(cb.id))!;
+  assert.equal(c.status, "dialing");
+  assert.equal(c.attempts?.length, 1);
+  await dispatchDueCallbacks("https://x", at(2)); // ring timed out
+  await dispatchDueCallbacks("https://x", at(10)); // second attempt
+  await dispatchDueCallbacks("https://x", at(12));
+  await dispatchDueCallbacks("https://x", at(20)); // third attempt
+  await dispatchDueCallbacks("https://x", at(22));
+  await dispatchDueCallbacks("https://x", at(30)); // give up
+  c = (await db.getCallback(cb.id))!;
+  assert.deepEqual(c.attempts?.map((a) => a.result), ["no_answer", "no_answer", "no_answer"]);
+  assert.equal(c.status, "missed");
+  assert.ok(c.sms?.some((m) => m.kind === "missed_call" && m.sentAt));
+});
+
+test("Callback loop: a customer who said they'd call and didn't is marked missed after 2 hours", async () => {
+  const cust = { id: newIdForTest("CUS"), visitorIds: [], language: "hi-IN", stage: "callback" as const, profile: {}, callIds: [], mobile: "9876500998", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+  await db.saveCustomer(cust);
+  const due = ist("2026-12-14T23:00");
+  const cb = { id: newIdForTest("CB"), customerId: cust.id, callId: "", dueAt: due.toISOString(), requested: "11 pm", topic: "fees", language: "hi-IN", status: "scheduled" as const, direction: "customer_calls" as const, createdAt: new Date().toISOString() };
+  await db.saveCallback(cb);
+  await dispatchDueCallbacks("https://x", new Date(due.getTime() + 30 * 60_000));
+  assert.equal((await db.getCallback(cb.id))!.status, "scheduled");
+  assert.equal((await db.getCallback(cb.id))!.attempts, undefined); // never dialled
+  await dispatchDueCallbacks("https://x", new Date(due.getTime() + 2.5 * 3600_000));
+  assert.equal((await db.getCallback(cb.id))!.status, "missed");
+});
+
+test("Callback time detector", () => {
+  assert.ok(namesCallbackTime("Call me back tomorrow at 6 pm", ""));
+  assert.ok(namesCallbackTime("मुझे कल रात 11 बजे call back कीजिए", ""));
+  assert.ok(namesCallbackTime("Sunday at 11 PM", "Can a specialist call me?"));
+  assert.ok(!namesCallbackTime("What is the annual fee?", ""));
 });

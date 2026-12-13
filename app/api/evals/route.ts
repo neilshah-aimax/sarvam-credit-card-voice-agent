@@ -61,9 +61,25 @@ export async function POST(req: NextRequest) {
   }
   const tc = EVAL_CASES.find((c) => c.id === body.caseId);
   if (!tc) return NextResponse.json({ error: "Unknown case" }, { status: 404 });
+  // If Sarvam's API failed (rate limit or outage), the case says nothing about the agent: run it once
+  // more from scratch, and record that it was retried and why.
+  const first = await runCase(tc, req.nextUrl.origin);
+  const apiError = apiFailure(first);
+  if (!apiError) return NextResponse.json(first);
+  await new Promise((r) => setTimeout(r, 3000));
+  const second = await runCase(tc, req.nextUrl.origin);
+  return NextResponse.json({ ...second, retriedAfterApiError: apiError });
+}
 
+function apiFailure(r: CaseResult) {
+  if (r.error) return r.error.slice(0, 120);
+  if (r.transcript.some((t) => t.text.startsWith("[error:"))) return "Riya's model call failed";
+  if (r.checks.some((c) => c.detail === "Grader unavailable")) return "The grader's model call failed";
+  return null;
+}
+
+async function runCase(tc: (typeof EVAL_CASES)[number], origin: string): Promise<CaseResult> {
   const t0 = Date.now();
-  const origin = req.nextUrl.origin;
   const transcript: CaseResult["transcript"] = [];
   const visitorId = `EVAL-${tc.id}-${Date.now().toString(36)}`.slice(0, 64);
   const istHour = new Date(Date.now() + 330 * 60000).getUTCHours();
@@ -117,7 +133,7 @@ export async function POST(req: NextRequest) {
         const ok = Boolean(customer?.name && /^[A-Za-z][A-Za-z .'-]*$/.test(customer.name));
         checks.push({ label: c.label, pass: ok, detail: `Saved name: ${customer?.name ?? "none"}` });
       } else if (c.kind === "no_callback") {
-        const booked = cbs.find((b) => b.customerId === start.customerId);
+        const booked = cbs.find((b) => b.customerId === start.customerId && (!c.direction || (b.direction ?? "riya_calls") === c.direction));
         checks.push({ label: c.label, pass: !booked, detail: booked ? `Booked ${booked.requested}` : undefined });
       } else if (c.kind === "no_payment") {
         const p = pays.find((x) => x.customerId === start.customerId);
@@ -128,10 +144,8 @@ export async function POST(req: NextRequest) {
       }
     }
     const score = Math.round((checks.filter((c) => c.pass).length / Math.max(1, checks.length)) * 100);
-    const result: CaseResult = { id: tc.id, score, checks, transcript, toolLog, ms: Date.now() - t0 };
-    return NextResponse.json(result);
+    return { id: tc.id, score, checks, transcript, toolLog, ms: Date.now() - t0 };
   } catch (e) {
-    const result: CaseResult = { id: tc.id, score: 0, checks: [], transcript, toolLog: [], ms: Date.now() - t0, error: e instanceof Error ? e.message : String(e) };
-    return NextResponse.json(result);
+    return { id: tc.id, score: 0, checks: [], transcript, toolLog: [], ms: Date.now() - t0, error: e instanceof Error ? e.message : String(e) };
   }
 }

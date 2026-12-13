@@ -17,7 +17,7 @@ import {
 } from "@/lib/compliance";
 import { db } from "@/lib/store";
 import { search } from "@/lib/retrieval";
-import { nowInIndia } from "@/lib/callbacks";
+import { namesCallbackTime, nowInIndia } from "@/lib/callbacks";
 import { identityContext } from "@/lib/identity";
 import { CONTACT } from "@/lib/greetings";
 import { limited } from "@/lib/ratelimit";
@@ -140,6 +140,7 @@ export async function POST(req: NextRequest) {
     let reply = "";
     let model = "";
     const succeeded = new Set<string>(); // tools that ran without an error this turn
+    const attempted = new Set<string>(); // tools called at all this turn
     const runLoop = async (steps: number) => {
       for (let step = 0; step < steps; step++) {
         const { message, model: used } = await callLLM(messages);
@@ -151,6 +152,7 @@ export async function POST(req: NextRequest) {
         }
         messages.push({ role: "assistant", content: message.content ?? "", tool_calls: calls });
         for (const c of calls) {
+          attempted.add(c.function.name);
           const result = await runTool(c.function.name, c.function.arguments, ctx);
           if (!/"ok":\s*false/.test(result)) succeeded.add(c.function.name);
           messages.push({ role: "tool", tool_call_id: c.id, content: result });
@@ -162,6 +164,17 @@ export async function POST(req: NextRequest) {
       }
     };
     await runLoop(6);
+
+    // 2a. Callback check: if the customer named a callback time and no callback tool looked at it, the
+    // reply came from the model's memory of the rules. Have it check with the tool and answer again.
+    const prevText = [...call.transcript].reverse().slice(1, 3).map((t) => t.content).join(" ");
+    if (reply && !ctx.ended && namesCallbackTime(clean, prevText) && !attempted.has("schedule_callback") && !attempted.has("note_customer_callback")) {
+      call.toolLog.push("callback_check()");
+      messages.push({ role: "assistant", content: reply });
+      messages.push({ role: "system", content: "The customer mentioned a callback time, but you answered without checking it. If they gave a complete date and time: when they will call you, call note_customer_callback; when you or a specialist should call them, call schedule_callback with customer_agreed false (true only if they have already clearly agreed to this exact time). Then reply from the tool's result. If the time is incomplete, just ask for it. Reply to the customer, not to this note." });
+      reply = "";
+      await runLoop(3);
+    }
 
     // 2b. Honesty check: a reply that says something was sent or booked must be backed by a tool that
     // actually did it this turn. Otherwise the model gets one chance to do it, or to say it truthfully.

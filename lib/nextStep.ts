@@ -8,7 +8,7 @@ export type NextStep = { label: string; when?: string; overdue?: boolean; callba
 
 export function openCallback(c: Customer, cbs: Callback[]) {
   return cbs
-    .filter((b) => b.customerId === c.id && (b.status === "scheduled" || b.status === "reminder_sent"))
+    .filter((b) => b.customerId === c.id && (b.status === "scheduled" || b.status === "reminder_sent" || b.status === "dialing"))
     .sort((a, b) => Date.parse(a.dueAt) - Date.parse(b.dueAt))[0];
 }
 
