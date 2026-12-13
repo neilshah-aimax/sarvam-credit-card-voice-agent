@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { SYSTEM_PROMPT, turnInstructions } from "@/lib/prompt";
-import { CARDS, computedFacts } from "@/lib/knowledge";
+import { CARDS, computedFacts, feeWords } from "@/lib/knowledge";
 import { cleanForSpeech } from "@/lib/sarvam";
 import { callLLM, type Msg } from "@/lib/llm";
 import { runTool, missingFields, type ToolContext, type ToolEvent } from "@/lib/tools";
@@ -40,7 +40,9 @@ const SAFE_FALLBACK: Record<string, string> = {
 };
 
 // The customer asks whether Riya is a person.
-const ARE_YOU_HUMAN = /(real person|a human|are you (a )?(human|bot|robot|machine|recording|real)|is this a (bot|recording|machine)|इंसान|असली (व्यक्ति|इंसान)|रोबोट|मशीन|माणूस|ખરેખર માણસ|માણસ છો)/i;
+const ARE_YOU_HUMAN = /(real person|a human|are you (a )?(human|bot|robot|machine|recording|real)|is this a (bot|recording|machine)|\b(bot|robot|machine)\b.{0,20}\?|इंसान|असली (व्यक्ति|इंसान)|रोबोट|मशीन|बंदे हो|बंदा है|माणूस|ખરેખર માણસ|માણસ છો|ਬੰਦੇ|ਇਨਸਾਨ|ਮਸ਼ੀਨ|ਰੋਬੋਟ)/i;
+// Scripts of languages Riya doesn't speak: Punjabi (Gurmukhi), Bengali, Odia, Tamil, Telugu, Kannada, Malayalam.
+const OTHER_SCRIPT = /[\u0980-\u09FF\u0A00-\u0A7F\u0B00-\u0B7F\u0B80-\u0BFF\u0C00-\u0C7F\u0C80-\u0CFF\u0D00-\u0D7F]/;
 
 // The customer wants to complain or escalate.
 const COMPLAINT = /(complain|complaint|escalat|grievance|ombudsman|(talk|speak) to (your|a|the) (manager|supervisor|senior)|शिकायत|तक्रार|ફરિયાદ|मैनेजर से बात|मॅनेजरशी बोल|મેનેજર સાથે વાત)/i;
@@ -141,6 +143,9 @@ export async function POST(req: NextRequest) {
         : liveApp && liveApp.status === "submitted"
           ? `\nApplication ${liveApp.id} is already submitted on this call. Do not resubmit; next is DigiLocker verification. Nothing is paid now; the joining fee is charged only if approved, on the first statement (only the secured card's deposit has a payment link).`
           : "") +
+      (OTHER_SCRIPT.test(clean)
+        ? `\n\nTHIS TURN: the customer is speaking ${/[\u0A00-\u0A7F]/.test(clean) ? "Punjabi" : "a language you don't speak"}. Reply in ${/[\u0A00-\u0A7F]/.test(clean) ? "Hindi, written only in Devanagari" : "simple Hindi or English"}; never write their script. If they ask you to speak their language, say kindly that you speak Hindi, English, Marathi and Gujarati, and carry on in Hindi unless they choose another of these. Do not switch to English on your own.`
+        : "") +
       (ARE_YOU_HUMAN.test(clean)
         ? `\n\nTHIS TURN: they asked whether you are a person. Say clearly that you are an AI assistant, not a human, and offer a human specialist if they would prefer one.`
         : "") +
@@ -224,7 +229,7 @@ export async function POST(req: NextRequest) {
     if (reply && !ctx.ended && pitched && !priorFees && !feesMentioned(reply) && /(fit|suit|recommend|right card|best|ideal|सही|अच्छा|बढ़िया|योग्य|उत्तम|યોગ્ય|સારું)/i.test(reply)) {
       call.toolLog.push("pitch_fee_check()");
       messages.push({ role: "assistant", content: reply });
-      messages.push({ role: "system", content: `You recommended ${pitched.name} without its fees. Rewrite the reply keeping the recommendation and adding, in the same breath, its joining fee ₹${pitched.joiningFee} and annual fee ₹${pitched.annualFee} plus 18% GST, and the waiver (${pitched.feeWaiver}). Reply to the customer, not to this note.` });
+      messages.push({ role: "system", content: `You recommended ${pitched.name} without its fees. Rewrite the reply keeping the recommendation and adding, in the same breath, its fees: ${feeWords(pitched)}. Reply to the customer, not to this note.` });
       reply = "";
       await runLoop(2);
     }

@@ -51,6 +51,8 @@ const NAME_ASK = /(may i (know|have) your (good )?name|what is your name|what's 
 /** Mask any Indian mobile number (never spoken in full), drop a "ji" left without a name, and drop a
  *  repeated request for the customer's name (the opening already asked once). */
 export function polishReply(reply: string, lang: string, opts: { dropNameAsk: boolean }) {
+  // Gurmukhi copied from a Punjabi-speaking customer's words: write it in Devanagari so the voice can say it.
+  reply = gurmukhiToDevanagari(reply);
   let out = reply.replace(/(?<![\d₹])(?:\+?91[\s-]?)?([6-9]\d{4})[\s-]?(\d{5})(?!\d)/g, (_m, a: string, b: string) => (ENDING[lang] ?? ENDING["en-IN"])(`${a}${b}`.slice(-4)));
   out = out.replace(/(\b[a-z][a-z']*),?\s+ji(?=\s*[.,!?]|$)/g, "$1");
   if (opts.dropNameAsk && NAME_ASK.test(out)) {
@@ -65,4 +67,18 @@ export function polishReply(reply: string, lang: string, opts: { dropNameAsk: bo
 export function onlyAsksName(reply: string) {
   const parts = reply.split(/(?<=[.!?।])\s+/).filter((p) => p.trim());
   return parts.some((p) => NAME_ASK.test(p)) && parts.every((p) => NAME_ASK.test(p) || p.trim().length < 25);
+}
+
+/** Gurmukhi and Devanagari share the ISCII layout, so most letters map by a fixed offset. */
+export function gurmukhiToDevanagari(text: string) {
+  if (!/[\u0A00-\u0A7F]/.test(text)) return text;
+  return text.replace(/[\u0A00-\u0A7F]/g, (ch) => {
+    const c = ch.charCodeAt(0);
+    if (c === 0x0a70) return "\u0902"; // tippi → anusvara
+    if (c === 0x0a71) return ""; // addak (doubles the next consonant): dropped
+    if (c === 0x0a72) return "\u0907";
+    if (c === 0x0a73) return "\u0909";
+    if (c === 0x0a75) return "";
+    return String.fromCharCode(c - 0x100);
+  });
 }

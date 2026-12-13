@@ -246,3 +246,10 @@ export function computedFacts(text: string): string[] {
   }
   return facts;
 }
+
+/** The card's fees in words Riya can say: "no joining or annual fee" for a free card, never "₹0 plus GST". */
+export function feeWords(c: { joiningFee: number; annualFee: number; feeWaiver: string }) {
+  if (!c.joiningFee && !c.annualFee) return "no joining fee and no annual fee (lifetime free)";
+  const part = (n: number, label: string) => (n ? `${label} ₹${n.toLocaleString("en-IN")} + 18% GST` : `no ${label}`);
+  return `${part(c.joiningFee, "joining fee")}, ${part(c.annualFee, "annual fee")}${c.feeWaiver ? ` (${c.feeWaiver})` : ""}`;
+}

@@ -478,3 +478,24 @@ test("A specialist callback booked when specialists don't work is moved to the n
   await dispatchDueCallbacks("https://x", now);
   assert.equal((await db.getCallback(ok.id))!.movedFrom, undefined);
 });
+
+test("Application consent comes from the customer's own last words", async () => {
+  const { customerAgreedToApply } = await import("../lib/tools.ts");
+  const T = (...xs: [string, string][]) => ({ transcript: xs.map(([role, content]) => ({ role: role as "user" | "assistant", content, at: "" })) });
+  assert.ok(customerAgreedToApply(T(["user", "Please send me the Everyday Cashback application link."])));
+  assert.ok(customerAgreedToApply(T(["assistant", "Shall I send you the application link?"], ["user", "Haan ji, bhej do."])));
+  assert.ok(customerAgreedToApply(T(["assistant", "क्या मैं application link भेज दूँ?"], ["user", "हाँ जी"])));
+  assert.ok(!customerAgreedToApply(T(["assistant", "क्या मैं application link भेज दूँ?"], ["user", "ਚਲੋ ਜੀ, ਬਹੁਤ ਮਿਹਰਬਾਨੀ, ਰੱਬ ਰਾਖਾ।"])));
+  assert.ok(!customerAgreedToApply(T(["assistant", "Shall I send you the application link?"], ["user", "Not now, thanks."])));
+  assert.ok(!customerAgreedToApply(T(["user", "हाँ हाँ use कर लो, details भेज देना।"])));
+  assert.ok(!customerAgreedToApply(T(["assistant", "What do you spend on most?"], ["user", "Yes, fuel mostly."])));
+});
+
+test("Punjabi script in a reply becomes Devanagari; free cards are 'no fee', not '₹0 plus GST'", async () => {
+  const { gurmukhiToDevanagari } = await import("../lib/text.ts");
+  const { feeWords, CARDS } = await import("../lib/knowledge.ts");
+  assert.equal(gurmukhiToDevanagari("ਜੀ, ਮੈਂ ਤੁਹਾਡੇ ਪੁੱਤਰ के लिए"), "जी, मैं तुहाडे पुतर के लिए");
+  const free = CARDS.find((c) => !c.joiningFee && !c.annualFee)!;
+  assert.match(feeWords(free), /no joining fee and no annual fee/);
+  assert.doesNotMatch(feeWords(free), /₹0/);
+});

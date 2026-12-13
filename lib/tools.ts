@@ -2,7 +2,7 @@
 // never from the model's memory. Tools that touch personal data or create an
 // application enforce the compliance rules in code, not just in the prompt.
 
-import { CARDS, type Card } from "./knowledge.ts";
+import { CARDS, feeWords, type Card } from "./knowledge.ts";
 import { qualifies, walkTree } from "./cardTree.ts";
 import { search } from "./retrieval.ts";
 import { event } from "./compliance.ts";
@@ -11,6 +11,37 @@ import { render, type TemplateKind } from "./templates.ts";
 import { addJourney, advanceStage, db, mergeCustomers, newId, type Application, type Call, type Callback, type Customer, type Message, type Payment, type PlannedSms } from "./store.ts";
 import { CONTACT } from "./greetings.ts";
 import { checkCallbackSlot, formatIndia, parseIndiaLocal, startSmsPlan } from "./callbacks.ts";
+
+// Consent to an application comes from the customer's own last words: either they ask for the
+// application or link themselves, or they say yes right after Riya asked about applying. A goodbye or a
+// thank-you is never a yes, and "send me the details" asks for details, not an application.
+const ASKS_APPLY = /(apply|application|app link|form|link|आवेदन|अप्लाई|एप्लीकेशन|फ़ॉर्म|फॉर्म|लिंक|अर्ज|अर्ज़ी|અરજી|ફોર્મ|લિંક|ਅਰਜ਼ੀ|ਫਾਰਮ|ਲਿੰਕ)/i;
+const YES = /\b(yes|yeah|yep|ok(ay)?|sure|go ahead|please do|do it|haan|haa|han ji|ha ji|ji haan|theek hai|thik hai|bhej (do|dijiye|dena)|kar do|kar dijiye|chalega|hoy|barobar|ho jaye)\b|^\s*(हाँ|हां|हा|जी हाँ|जी हां|ठीक है|हो|होय|હા|ਹਾਂ|ਹਾਂ ਜੀ|ਠੀਕ ਹੈ)|हाँ जी|हां जी|जी हाँ|ठीक है|चलेगा|बरोबर|બરાબર|ਠੀਕ ਹੈ|ਹਾਂ ਜੀ|कर दो|कर दीजिए|भेज दो|भेज दीजिए|ਕਰ ਦਿਓ|ਭੇਜ ਦਿਓ/i;
+const GOODBYE = /\b(no|not now|later|bye|goodbye|thank(s| you))\b|नहीं|बाद में|अभी नहीं|धन्यवाद|शुक्रिया|नको|નહીં|ਨਹੀਂ|ਰੱਬ ਰਾਖਾ|ਮਿਹਰਬਾਨੀ|ਬਾਅਦ ਵਿੱਚ|रब राखा|मेहरबानी/i;
+const DETAILS_ONLY = /(details|detail|जानकारी|विवरण|माहिती|વિગત|ਜਾਣਕਾਰੀ)/i;
+export function customerAgreedToApply(call: Pick<Call, "transcript">) {
+  const ts = call.transcript;
+  let i = ts.length - 1;
+  while (i >= 0 && ts[i].role !== "user") i--;
+  if (i < 0) return false;
+  const said = ts[i].content;
+  const askedBefore = ts.slice(0, i).reverse().find((t) => t.role === "assistant")?.content ?? "";
+  if (ASKS_APPLY.test(said) && !/\b(no|not)\b|नहीं|ਨਹੀਂ/i.test(said)) return true;
+  if (GOODBYE.test(said) || (DETAILS_ONLY.test(said) && !ASKS_APPLY.test(said))) return false;
+  return YES.test(said) && ASKS_APPLY.test(askedBefore);
+}
+
+// The customer mentions income (not spending) in their last words.
+const INCOME_WORDS = /(income|salary|earn|ITR|in hand|take home|कमाई|कमाता|कमाती|तनख्वाह|सैलरी|आय|आमदनी|पगार|उत्पन्न|આવક|પગાર|ਕਮਾਈ|ਤਨਖਾਹ|ਆਮਦਨ)/i;
+
+// A request for a language Riya doesn't speak, and the names of the ones she does.
+const OTHER_LANGUAGE = /(punjabi|tamil|telugu|kannada|malayalam|bengali|bangla|odia|oriya|assamese|urdu|पंजाबी|तमिल|तेलुगु|कन्नड़|मलयालम|बंगाली|बांग्ला|उड़िया|उर्दू|ਪੰਜਾਬੀ)/i;
+const NAMES_LANGUAGE: Record<string, RegExp> = {
+  "en-IN": /(english|अंग्रेज़ी|अंग्रेजी|इंग्लिश|ਅੰਗਰੇਜ਼ੀ|ઇંગ્લિશ)/i,
+  "hi-IN": /(hindi|हिंदी|हिन्दी|ਹਿੰਦੀ|હિન્દી)/i,
+  "mr-IN": /(marathi|मराठी)/i,
+  "gu-IN": /(gujarati|गुजराती|ગુજરાતી)/i,
+};
 
 // "Call me back" (Riya calls them) versus "I'll call you" (they call Riya).
 const ASKED_TO_BE_CALLED = /(call me|ring me|call back me|मुझे (call|कॉल|फ़ोन|फोन)|मला (call|कॉल|फोन)|મને (call|કૉલ|ફોન))/i;
@@ -111,7 +142,7 @@ export const TOOL_SPECS = [
         type: "object",
         properties: {
           spend_categories: { type: "array", items: { type: "string" } },
-          monthly_income_inr: { type: "number", description: "Approximate net monthly income; use the midpoint of the range they gave" },
+          monthly_income_inr: { type: "number", description: "The customer's INCOME a month: salary, or ITR a year divided by 12 for self-employed. Never what they spend (fuel, shopping, bills). Use the midpoint of a range" },
           employment: { type: "string", enum: ["salaried", "self-employed", "student", "other", "unknown"] },
           has_credit_history: { type: "boolean", description: "False ONLY if they said they never had a loan or credit card" },
           travels_often: { type: "boolean" },
@@ -304,8 +335,7 @@ export function recommendCards(args: RecommendArgs) {
     .map((c) => ({
       name: c.name,
       why_it_fits: c.tagline,
-      joining_fee: `Rs ${c.joiningFee} + GST`,
-      annual_fee: `Rs ${c.annualFee} + GST (${c.feeWaiver})`,
+      fees: feeWords(c),
       top_rewards: c.rewards.slice(0, 2),
       top_benefits: c.benefits.slice(0, 2),
       eligibility:
@@ -404,6 +434,9 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
   if (name === "set_preferred_language") {
     const to = String(args.language ?? "");
     if (!["en-IN", "hi-IN", "mr-IN", "gu-IN"].includes(to)) return JSON.stringify({ ok: false, error: "Unsupported language." });
+    const said = [...call.transcript].reverse().find((t) => t.role === "user")?.content ?? "";
+    if (OTHER_LANGUAGE.test(said) && !NAMES_LANGUAGE[to].test(said))
+      return JSON.stringify({ ok: false, error: `They asked for a language you don't speak, not ${to}. Say politely that you can speak Hindi, English, Marathi and Gujarati, and carry on in Hindi (or whichever of these they prefer). Change nothing.` });
     const from = customer.language;
     if (from !== to) {
       customer.language = to;
@@ -431,6 +464,13 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
   }
 
   if (name === "recommend_cards") {
+    // Income given once on the call stays unless the customer gives a new income: a spending figure
+    // ("₹15-20 thousand of diesel a month") must never replace it.
+    const said = [...call.transcript].reverse().find((t) => t.role === "user")?.content ?? "";
+    const prior = Number(customer.profile.monthly_income_inr ?? NaN);
+    const given = Number(args.monthly_income_inr ?? NaN);
+    if (Number.isFinite(prior) && Number.isFinite(given) && Math.abs(given - prior) / prior > 0.3 && !INCOME_WORDS.test(said)) args.monthly_income_inr = prior;
+    if (Number.isFinite(Number(args.monthly_income_inr))) customer.profile.monthly_income_inr = String(args.monthly_income_inr);
     const result = recommendCards(args as RecommendArgs);
     events.push({ kind: "recommend", profile: args, cards: result.recommendations.map((r) => r.name) });
     customer.stage = advanceStage(customer.stage, "interested");
@@ -612,7 +652,7 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
     if (missing.length) return JSON.stringify({ ok: false, error: `Still missing: ${missing.join(", ")}. Ask for them first.` });
     if (!ctx.feesDisclosed) {
       call.compliance.push(event("fee_disclosure", "prevented", "Submission attempted before fees were stated.", "Blocked; Riya states the fees first."));
-      return JSON.stringify({ ok: false, error: `State the fees first: joining fee Rs ${card.joiningFee} + GST, annual fee Rs ${card.annualFee} + GST (${card.feeWaiver}); interest 3.6% a month only if the bill is not paid in full. Then ask again for their yes.` });
+      return JSON.stringify({ ok: false, error: `State the fees first: ${feeWords(card)}; interest 3.6% a month only if the bill is not paid in full. Then ask again for their yes.` });
     }
     if (card.minCreditScore !== null && args.credit_check_consent !== true)
       return JSON.stringify({ ok: false, error: "Ask for consent to check their credit report with a credit bureau (needed to decide on the application), then call again with credit_check_consent true." });
@@ -650,6 +690,10 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
   if (name === "create_application") {
     const card = findCard(String(args.card ?? "")) ?? findCard(customer.profile.interested_card);
     if (!card) return JSON.stringify({ ok: false, error: "Unknown card. Use the exact card name." });
+    if (args.customer_confirmed === true && !customerAgreedToApply(call)) {
+      call.compliance.push(event("explicit_consent_card", "prevented", "Application link attempted, but the customer's last words were not a yes to applying.", "Blocked in code; Riya must ask and wait for a clear yes."));
+      return JSON.stringify({ ok: false, error: "The customer's last message is not a yes to applying (a goodbye or a thank-you is not consent). Do not send an application link. If they want one, they will ask; you may ask once." });
+    }
     if (args.customer_confirmed !== true) {
       call.compliance.push(event("explicit_consent_card", "prevented", "Application attempted without the customer's explicit yes.", "Blocked; Riya must ask for explicit confirmation."));
       return JSON.stringify({ ok: false, error: "The customer has not explicitly agreed to apply. Ask clearly and wait for a yes." });
@@ -684,7 +728,7 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
     customer.stage = advanceStage(customer.stage, "application_sent");
     customer.profile.interested_card = card.name;
     events.push({ kind: "application", id: app.id, card: card.name, link: sent.chatLink, channel: sent.channel, to: sent.to });
-    return JSON.stringify({ ok: true, application_id: app.id, shared: sent.channel === "chat" ? "in this chat" : `by ${sent.channel} and in this chat`, note: "Tell the customer where the link is (in this chat, and by SMS if sent). The form is pre-filled; identity checks happen only on that secure page." + (feesDue ? ` You have NOT stated the fees yet: in this reply also say the joining fee Rs ${card.joiningFee} + 18% GST and annual fee Rs ${card.annualFee} + 18% GST (${card.feeWaiver}), charged only if approved, and that interest applies only if the bill isn't paid in full.` : "") });
+    return JSON.stringify({ ok: true, application_id: app.id, shared: sent.channel === "chat" ? "in this chat" : `by ${sent.channel} and in this chat`, note: "Tell the customer where the link is (in this chat, and by SMS if sent). The form is pre-filled; identity checks happen only on that secure page." + (feesDue ? ` You have NOT stated the fees yet: in this reply also say the fees: ${feeWords(card)}, charged only if approved, and that interest applies only if the bill isn't paid in full.` : "") });
   }
 
   if (name === "send_payment_link") {
