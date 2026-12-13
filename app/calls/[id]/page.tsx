@@ -2,6 +2,7 @@ import { Fragment } from "react";
 import { notFound } from "next/navigation";
 import { db, STAGES } from "@/lib/store";
 import { StaffNav, Score, fmtDate, LANG_LABEL } from "@/components/StaffNav";
+import { TranscriptTranslate } from "@/components/TranscriptTranslate";
 
 export const dynamic = "force-dynamic";
 
@@ -21,14 +22,7 @@ export default async function CallPage({ params }: { params: { id: string } }) {
         <div className="detail-grid">
           <section className="panel">
             <h3>Transcript</h3>
-            <div className="transcript tall">
-              {k.transcript.map((t, i) => (
-                <div key={i} className={`bubble ${t.role}`}>
-                  <span className="who">{t.role === "user" ? c?.name ?? "Customer" : "Riya (AI)"} · {t.at ? new Date(t.at).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata" }) : ""}</span>
-                  {t.content}
-                </div>
-              ))}
-            </div>
+            <TranscriptTranslate callId={k.id} turns={k.transcript} customerName={c?.name ?? "Customer"} callLang={k.language} />
           </section>
           <section className="side">
             <div className="panel">

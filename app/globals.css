@@ -383,3 +383,6 @@ b.good { color: #166534; } b.warn { color: #9a3412; } b.bad, p.bad { color: #991
 .checks { list-style: none; padding: 0; margin: 0 0 8px; display: grid; gap: 4px; font-size: 13px; }
 .checks .pass { color: #166534; } .checks .fail { color: #991b1b; }
 @media (max-width: 900px) { .evaldetail { grid-template-columns: 1fr; } }
+.translatebar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+.translatebar select { border: 1px solid var(--line); border-radius: 8px; padding: 4px 6px; font: inherit; }
+.bubble .orig { display: block; margin-top: 4px; border-top: 1px dashed var(--line); padding-top: 4px; }
