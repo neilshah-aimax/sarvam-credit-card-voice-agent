@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { SYSTEM_PROMPT, turnInstructions } from "@/lib/prompt";
 import { CARDS, computedFacts, feeWords } from "@/lib/knowledge";
+import { ASKED_TO_BE_CALLED, WILL_CALL } from "@/lib/tools";
 import { cleanForSpeech } from "@/lib/sarvam";
 import { callLLM, type Msg } from "@/lib/llm";
 import { runTool, missingFields, type ToolContext, type ToolEvent } from "@/lib/tools";
@@ -152,6 +153,9 @@ export async function POST(req: NextRequest) {
         : liveApp && liveApp.status === "submitted"
           ? `\nApplication ${liveApp.id} is already submitted on this call. Do not resubmit; next is DigiLocker verification. Nothing is paid now; the joining fee is charged only if approved, on the first statement (only the secured card's deposit has a payment link).`
           : "") +
+      (ASKED_TO_BE_CALLED.test(clean) && !WILL_CALL.test(clean)
+        ? `\n\nTHIS TURN: the customer wants YOU to call THEM. Use schedule_callback (customer_agreed false) to check the time and answer from its result. Do not talk about being available 24/7; that is only for when they call you.`
+        : "") +
       (COMPETITOR.test(clean)
         ? `\n\nTHIS TURN: the customer mentioned another bank or its card. Say nothing about that bank or card, good or bad (not even what it lacks); talk only about what Aakash Bank's card offers.`
         : "") +

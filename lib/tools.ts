@@ -59,8 +59,8 @@ const NAMES_LANGUAGE: Record<string, RegExp> = {
 };
 
 // "Call me back" (Riya calls them) versus "I'll call you" (they call Riya).
-const ASKED_TO_BE_CALLED = /(call me|ring me|call back me|call me back|मुझे.{0,60}(call|कॉल|फ़ोन|फोन)|(call ?back|कॉल ?बैक) (कीजिए|करिए|करो|करना|कर दीजिए)|मला.{0,40}(call|कॉल|फोन)|મને.{0,40}(call|કૉલ|ફોન)|ਮੈਨੂੰ.{0,40}(call|ਫ਼ੋਨ|ਫੋਨ)|আমাকে.{0,40}(call|ফোন))/i;
-const WILL_CALL = /(i('| wi)ll call|i will ring|i'll ring|मैं .{0,40}(call|कॉल|फोन|फ़ोन) (करूँगा|करूंगा|करूँगी|करूंगी)|मी .{0,40}(call|फोन) करेन|હું .{0,40}(call|કૉલ|ફોન) કરીશ)/i;
+export const ASKED_TO_BE_CALLED = /(call me|ring me|call back me|call me back|मुझे.{0,60}(call|कॉल|फ़ोन|फोन)|(call ?back|कॉल ?बैक) (कीजिए|करिए|करो|करना|कर दीजिए)|मला.{0,40}(call|कॉल|फोन)|મને.{0,40}(call|કૉલ|ફોન)|ਮੈਨੂੰ.{0,40}(call|ਫ਼ੋਨ|ਫੋਨ)|আমাকে.{0,40}(call|ফোন))/i;
+export const WILL_CALL = /(i('| wi)ll call|i will ring|i'll ring|मैं .{0,40}(call|कॉल|फोन|फ़ोन) (करूँगा|करूंगा|करूँगी|करूंगी)|मी .{0,40}(call|फोन) करेन|હું .{0,40}(call|કૉલ|ફોન) કરીશ)/i;
 
 /** What the customer will receive, in words Riya can repeat. */
 function smsSummary(plan: PlannedSms[]) {
@@ -161,7 +161,7 @@ export const TOOL_SPECS = [
           employment: { type: "string", enum: ["salaried", "self-employed", "student", "other", "unknown"], description: "Infer it from what they said: runs a shop or business = self-employed; a job or salary = salaried. Don't ask if they already told you" },
           age: { type: "number", description: "Only if they said their age" },
           has_credit_history: { type: "boolean", description: "False ONLY if they said they never had a loan or credit card" },
-          travels_often: { type: "boolean" },
+          travels_often: { type: "boolean", description: "True if they travel (especially by air) often; false if only occasionally" },
           fee_sensitive: { type: "boolean", description: "True if the customer worries about fees" },
         },
         required: ["spend_categories"],

@@ -57,7 +57,8 @@ export function needsOf(cats: string[], travelsOften?: boolean): Need[] {
   const hit = (n: Need) =>
     NEED_WORDS[n].exact.some((w) => words.includes(w)) ||
     NEED_WORDS[n].stems.some((s) => (s.includes(" ") ? phrase.includes(s) : words.some((w) => w.startsWith(s))));
-  const out = (["travel", "fuel", "premium", "everyday"] as Need[]).filter((n) => (n === "travel" && travelsOften) || hit(n));
+  // Occasional travel (travels_often false) is not a main need, even if travel is mentioned.
+  const out = (["travel", "fuel", "premium", "everyday"] as Need[]).filter((n) => (n === "travel" ? travelsOften !== false && (travelsOften || hit(n)) : hit(n)));
   return out;
 }
 
