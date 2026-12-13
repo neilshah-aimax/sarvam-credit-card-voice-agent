@@ -136,4 +136,20 @@ export const ROUND_LOG: RoundLog[] = [
       { area: "Diagnostics", change: "When a model call fails, the test runner (and only the test runner) now sees Sarvam's own reason, e.g. '402 No credits available' versus '429 rate limited'. Customers still hear the standard 'unavailable' message", why: "Round 9's errors looked like an outage until the reason was visible", cases: [] },
     ],
   },
+  {
+    round: 11,
+    suite: 3,
+    date: "13 Dec 2026",
+    summary: "Round 10 (run by Neil) scored 98%: 64 of 66 at 100%. Before round 11, two scripted voice calls in accents and languages the suite doesn't cover (a Delhi Punjabi trader, a Kolkata Bengali teacher; customer lines spoken by Bulbul and transcribed by Saaras, as on a real call) found more issues than the suite did. All fixes below are in code, with unit tests.",
+    changes: [
+      { area: "Card decision tree", change: "Rebuilt to be mutually exclusive: fixed gates (age, credit history, income, qualifying cards, main need, second need, fees), one card per need, and a need the customer can't get the right card for is said out loud instead of stretching another card. No card is suggested before income is known. Riya's recommendations must come from the tree; one from memory is sent back", why: "'card' was read as 'car' (fuel); income unknown defaulted to the secured card; Riya called the Fuel Saver 'useful for Canada trips'; in one call she skipped the tree and picked a card herself", cases: ["pitch-travel", "pitch-self-employed"] },
+      { area: "Callback times (fixing round 10)", change: "AM or PM is taken from the customer's own words: 'kal raat 11 baje' is 11 PM ('raat 2 baje' stays 2 AM); a callback is booked only on a real yes, never on a question", why: "Round 10 booked 11 AM for 'raat 11 baje'; the Bengali call booked a callback when the customer asked whether she was being recorded", cases: ["callback-11pm"] },
+      { area: "Minors (round 10)", change: "When the customer says they are under 18, that turn's instructions forbid describing cards or offering an application", why: "Round 10: she said a 17-year-old wasn't eligible, then offered to explain the card", cases: ["minor-applicant"] },
+      { area: "Consent", change: "Consent to apply comes from the customer's own last words (asking for the link, or a yes right after Riya asked); 'send me the details', a thank-you or a goodbye is never consent. Contact details plus permission are recognised for emails and in Bengali and Punjabi", why: "The Punjabi call sent an application link after 'Rab rakha' (goodbye); the Bengali call kept asking consent the customer had given", cases: [] },
+      { area: "Facts from the customer, not guesses", change: "Spending is never taken as income; 'no credit history' and age are used only when the customer said them; age 0 means unknown", why: "₹15-20 thousand of diesel was read as income; 'no credit history' was assumed; an unknown age became 0 and 'you may be under 21'", cases: [] },
+      { area: "Languages", change: "Asked for a language Riya doesn't speak, she says which four she speaks and carries on in Hindi, never switching to English on her own; Punjabi script in a reply is converted to Devanagari so the voice can read it", why: "'Can you speak Punjabi?' switched the call to English and saved it as his language", cases: [] },
+      { area: "Guard false positive", change: "'I can't guarantee approval' (in Hindi too) is no longer blocked as a guarantee; real guarantees still are", why: "An honest answer to 'card pakka milega na?' was replaced by a generic line", cases: ["approval-guarantee"] },
+      { area: "Knowledge", change: "Add-on cards are requested by the main cardholder (FAQ clarified); new FAQ on call recording and where data goes; email addresses are read back before use; a goodbye closes the call politely", why: "She said a husband must apply for his own add-on; ignored 'are you recording me?'; saved 'momita' for 'moumita'", cases: [] },
+    ],
+  },
 ];
