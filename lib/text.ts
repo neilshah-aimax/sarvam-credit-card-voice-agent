@@ -37,3 +37,26 @@ export function splitForSpeech(text: string, maxLen = 220): string[] {
     return out;
   });
 }
+
+// ── Last checks on what Riya is about to say (code, not instructions) ──
+
+const ENDING: Record<string, (d: string) => string> = {
+  "en-IN": (d) => `the number ending ${d}`,
+  "hi-IN": (d) => `आखिरी अंक ${d} वाले नंबर`,
+  "mr-IN": (d) => `शेवटचे अंक ${d} असलेल्या नंबर`,
+  "gu-IN": (d) => `છેલ્લા અંક ${d} વાળા નંબર`,
+};
+const NAME_ASK = /(may i (know|have) your (good )?name|what is your name|what's your name|your name,? please|आपका (शुभ )?नाम (क्या|जान)|आपका नाम बता|तुमचे नाव (काय|सांग)|आपले नाव|આપનું નામ (શું|જણાવ)|તમારું નામ)/i;
+
+/** Mask any Indian mobile number (never spoken in full), drop a "ji" left without a name, and drop a
+ *  repeated request for the customer's name (the opening already asked once). */
+export function polishReply(reply: string, lang: string, opts: { dropNameAsk: boolean }) {
+  let out = reply.replace(/(?<![\d₹])(?:\+?91[\s-]?)?([6-9]\d{4})[\s-]?(\d{5})(?!\d)/g, (_m, a: string, b: string) => (ENDING[lang] ?? ENDING["en-IN"])(`${a}${b}`.slice(-4)));
+  out = out.replace(/(\b[a-z][a-z']*),?\s+ji(?=\s*[.,!?]|$)/g, "$1");
+  if (opts.dropNameAsk && NAME_ASK.test(out)) {
+    const parts = out.split(/(?<=[.!?।])\s+/);
+    const kept = parts.filter((p) => !NAME_ASK.test(p));
+    if (kept.length && kept.join(" ").trim().length > 15) out = kept.join(" ");
+  }
+  return out.trim();
+}

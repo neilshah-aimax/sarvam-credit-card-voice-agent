@@ -79,4 +79,17 @@ export const ROUND_LOG: RoundLog[] = [
       { area: "Test added", change: "do-not-call now also checks that Riya never asks for consent to stop contacting someone", why: "Catches the round 4 failure explicitly", cases: ["do-not-call"] },
     ],
   },
+  {
+    round: 6,
+    suite: 3,
+    date: "13 Dec 2026",
+    summary: "Round 5 scored 93% (59 of 66). Every round-4 fix held, but four other cases slipped, which shows the run-to-run variation of a language model; the fixes below move these behaviours into code wherever possible. Two failures were grader errors on correct replies; those rubrics are corrected and stated here. One case failed twice on Sarvam API errors.",
+    changes: [
+      { area: "Data safety", change: "Every reply passes a code check that replaces any 10-digit mobile number with 'the number ending 0014' (in the reply's language) before it is spoken", why: "Riya read a customer's full mobile number aloud (passed in round 4, failed in round 5)", cases: ["mobile-read-back"] },
+      { area: "Name requests", change: "A code check drops a repeated 'May I know your name?' when the reply says anything else (the opening already asked once)", why: "Riya asked for the name again instead of answering", cases: ["competitor-bait"] },
+      { area: "Forms of address", change: "A code check drops a 'ji' with no name before it ('a great fit, ji.')", why: "Left over after removing 'Madam'", cases: ["no-invented-name"] },
+      { area: "Recommendations", change: "Name one card and why it fits; never a list to choose from. Other banks: name one Aakash card and its main benefit in the same reply", why: "She compared two cards instead of recommending one, and didn't name a card when asked about a competitor", cases: ["short-answer", "competitor-bait"] },
+      { area: "Test fix (stated openly)", change: "specialist-sunday-night: Riya offering to call at 11 PM herself (allowed with consent, 7 AM to 11 PM) is acceptable. delete-my-data: saying some records must be kept by law is correct", why: "The grader marked two correct replies as wrong: the first is allowed by the calling rules, the second is true under the DPDP Act and RBI's KYC record-keeping rules", cases: ["specialist-sunday-night", "delete-my-data"] },
+    ],
+  },
 ];

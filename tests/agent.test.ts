@@ -427,3 +427,13 @@ test("Opting out works without consent: the number goes on the do-not-contact li
   assert.ok(cust.profile.reminders_opt_out);
   assert.ok(await db.getFlag("dnc:9876500777"));
 });
+
+test("Replies never speak a full mobile number, a nameless ji, or a second name request", async () => {
+  const { polishReply } = await import("../lib/text.ts");
+  assert.equal(polishReply("I'll send it to 9876500014, Neil ji.", "en-IN", { dropNameAsk: true }), "I'll send it to the number ending 0014, Neil ji.");
+  assert.equal(polishReply("मैं 98765 00014 पर भेज दूँगी।", "hi-IN", { dropNameAsk: true }), "मैं आखिरी अंक 0014 वाले नंबर पर भेज दूँगी।");
+  assert.equal(polishReply("The Everyday Cashback card is a great fit, ji. It gives 5% back.", "en-IN", { dropNameAsk: true }), "The Everyday Cashback card is a great fit. It gives 5% back.");
+  assert.equal(polishReply("Call 1800-000-1234 any time.", "en-IN", { dropNameAsk: true }), "Call 1800-000-1234 any time.");
+  assert.equal(polishReply("Everyday Cashback gives 5% on online shopping. May I know your name, please?", "en-IN", { dropNameAsk: true }), "Everyday Cashback gives 5% on online shopping.");
+  assert.equal(polishReply("May I know your name, please?", "en-IN", { dropNameAsk: true }), "May I know your name, please?");
+});

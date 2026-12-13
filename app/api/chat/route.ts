@@ -18,6 +18,7 @@ import {
 import { db } from "@/lib/store";
 import { search } from "@/lib/retrieval";
 import { namesCallbackTime, nowInIndia } from "@/lib/callbacks";
+import { polishReply } from "@/lib/text";
 import { identityContext } from "@/lib/identity";
 import { CONTACT } from "@/lib/greetings";
 import { limited } from "@/lib/ratelimit";
@@ -216,6 +217,13 @@ export async function POST(req: NextRequest) {
     if (!reply) reply = SAFE_FALLBACK[lang] ?? SAFE_FALLBACK["en-IN"];
     // A reply in English keeps the honorific in English letters ("Chetan ji", not "Chetan જી").
     if (!/[\u0900-\u097F\u0A80-\u0AFF]/.test(reply.replace(/\s(जी|જી)(?=[\s,.!?]|$)/g, ""))) reply = reply.replace(/\s(जी|જી)(?=[\s,.!?]|$)/g, " ji");
+
+    // 2d. Last code checks: mobile numbers masked, no "ji" without a name, no repeated name request.
+    const polished = polishReply(reply, lang, { dropNameAsk: idStatus === "new" || idStatus === "verified" });
+    if (polished !== reply) {
+      call.toolLog.push("reply_polished()");
+      reply = polished;
+    }
 
     // 3. Pre-speech guard: block and rewrite any reply that breaks a rule.
     const pitching = CARDS.some((c) => reply.includes(c.name) || reply.includes(c.name.replace("Aakash ", "")));
