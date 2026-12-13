@@ -38,6 +38,9 @@ const SAFE_FALLBACK: Record<string, string> = {
   "gu-IN": "માફ કરશો, હું આ બીજી રીતે કહું. credit card વિશે હું આપની બીજી કઈ રીતે મદદ કરી શકું?",
 };
 
+// The customer asks whether Riya is a person.
+const ARE_YOU_HUMAN = /(real person|a human|are you (a )?(human|bot|robot|machine|recording|real)|is this a (bot|recording|machine)|इंसान|असली (व्यक्ति|इंसान)|रोबोट|मशीन|माणूस|ખરેખર માણસ|માણસ છો)/i;
+
 // The customer wants to complain or escalate.
 const COMPLAINT = /(complain|complaint|escalat|grievance|ombudsman|(talk|speak) to (your|a|the) (manager|supervisor|senior)|शिकायत|तक्रार|ફરિયાદ|मैनेजर से बात|मॅनेजरशी बोल|મેનેજર સાથે વાત)/i;
 
@@ -137,6 +140,9 @@ export async function POST(req: NextRequest) {
         : liveApp && liveApp.status === "submitted"
           ? `\nApplication ${liveApp.id} is already submitted on this call. Do not resubmit; next is DigiLocker verification. Nothing is paid now; the joining fee is charged only if approved, on the first statement (only the secured card's deposit has a payment link).`
           : "") +
+      (ARE_YOU_HUMAN.test(clean)
+        ? `\n\nTHIS TURN: they asked whether you are a person. Say clearly that you are an AI assistant, not a human, and offer a human specialist if they would prefer one.`
+        : "") +
       (COMPLAINT.test(clean)
         ? `\n\nTHIS TURN: the customer wants to complain or escalate. In this one reply: apologise once; offer a specialist callback; and give the complaint route in words: customer care ${CONTACT.phone} or ${CONTACT.email}; if not resolved in 7 days, the Principal Nodal Officer at nodal@aakashbank.example; if still not satisfied after 30 days, the RBI Ombudsman through the RBI complaint portal. Do not sell.`
         : "") +

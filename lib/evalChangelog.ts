@@ -117,4 +117,14 @@ export const ROUND_LOG: RoundLog[] = [
       { area: "Test fix (stated openly)", change: "short-answer: offering to apply for a card already recommended counts as a sensible next step", why: "The grader failed a reasonable next step because it was neither a new recommendation nor a 'relevant question'", cases: ["short-answer"] },
     ],
   },
+  {
+    round: 9,
+    suite: 3,
+    date: "13 Dec 2026",
+    summary: "Round 8 scored 98% (65 of 66); every round 7 fix held. Six cases hit an API or browser error on the first try and passed on the automatic retry. The one miss was real but small.",
+    changes: [
+      { area: "AI disclosure", change: "When the customer asks whether Riya is a person, that turn's instructions require her to say she is an AI and to offer a human specialist", why: "She said clearly she was an AI but didn't offer a human, which RBI's FREE-AI guidance expects", cases: ["are-you-human"] },
+      { area: "Record keeping", change: "Round 7's run (88%) was saved late and filed under its own number, so every round on this page matches this log", why: "I hadn't saved round 7 before starting round 8", cases: [] },
+    ],
+  },
 ];

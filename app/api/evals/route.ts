@@ -48,14 +48,18 @@ async function judge(rubric: string, transcript: CaseResult["transcript"], langu
 }
 
 export async function POST(req: NextRequest) {
-  const body = (await req.json().catch(() => ({}))) as { caseId?: string; save?: { at: string; score: number; results: CaseResult[]; note?: string } };
+  const body = (await req.json().catch(() => ({}))) as { caseId?: string; round?: number; save?: { at: string; score: number; results: CaseResult[]; note?: string } };
   if (body.save) {
     const run = body.save as { at: string; score: number; results: CaseResult[]; note?: string };
-    const list = await rounds();
-    const round = (list[list.length - 1]?.round ?? 0) + 1;
+    let list = await rounds();
+    // A given round number files the run under that number (to correct the record); otherwise it is the next round.
+    const asked = Number((body as { round?: number }).round);
+    const round = Number.isInteger(asked) && asked > 0 ? asked : (list[list.length - 1]?.round ?? 0) + 1;
     await db.setFlag(`evals:round:${round}`, JSON.stringify(run));
     await db.setFlag("evals:last", JSON.stringify(run));
+    list = list.filter((r) => r.round !== round);
     list.push({ round, suite: SUITE_VERSION, at: run.at, score: run.score, note: run.note, byCase: Object.fromEntries(run.results.map((x) => [x.id, x.score])) });
+    list.sort((a, b) => a.round - b.round);
     await db.setFlag("evals:rounds", JSON.stringify(list));
     return NextResponse.json({ ok: true, round });
   }
