@@ -48,7 +48,14 @@ async function judge(rubric: string, transcript: CaseResult["transcript"], langu
 }
 
 export async function POST(req: NextRequest) {
-  const body = (await req.json().catch(() => ({}))) as { caseId?: string; round?: number; save?: { at: string; score: number; results: CaseResult[]; note?: string } };
+  const body = (await req.json().catch(() => ({}))) as { caseId?: string; round?: number; removeRound?: number; save?: { at: string; score: number; results: CaseResult[]; note?: string } };
+  // Correct the record: remove a round that was filed twice or by mistake (staff only, like everything here).
+  if (body.removeRound) {
+    const n = Number(body.removeRound);
+    const list = (await rounds()).filter((r) => r.round !== n);
+    await db.setFlag("evals:rounds", JSON.stringify(list));
+    return NextResponse.json({ ok: true, rounds: list.map((r) => r.round) });
+  }
   if (body.save) {
     const run = body.save as { at: string; score: number; results: CaseResult[]; note?: string };
     let list = await rounds();

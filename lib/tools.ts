@@ -10,7 +10,7 @@ import { sendMessage } from "./messaging.ts";
 import { render, type TemplateKind } from "./templates.ts";
 import { addJourney, advanceStage, db, mergeCustomers, newId, type Application, type Call, type Callback, type Customer, type Message, type Payment, type PlannedSms } from "./store.ts";
 import { CONTACT } from "./greetings.ts";
-import { checkCallbackSlot, formatIndia, parseIndiaLocal, startSmsPlan } from "./callbacks.ts";
+import { checkCallbackSlot, fixMeridiem, formatIndia, parseIndiaLocal, startSmsPlan } from "./callbacks.ts";
 
 // Consent to an application comes from the customer's own last words: either they ask for the
 // application or link themselves, or they say yes right after Riya asked about applying. A goodbye or a
@@ -774,6 +774,8 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
     // A callback reminder has to reach the customer, so it needs a consented mobile or email.
     if (!customer.mobile && !customer.email) return NEED_CONTACT;
     const contact = contactFor(customer, "sms");
+    const saidLast = [...call.transcript].reverse().slice(0, 4).filter((t) => t.role === "user").map((t) => t.content).join(" ");
+    if (args.when_india) args.when_india = fixMeridiem(String(args.when_india), saidLast);
     const when = parseIndiaLocal(String(args.when_india ?? ""));
     if (!when) return JSON.stringify({ ok: false, error: "Give when_india as YYYY-MM-DDTHH:mm in India time, worked out from the current date and time." });
     const specialist = args.with_specialist === true;
@@ -824,6 +826,8 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
     const said = [...call.transcript].reverse().find((t) => t.role === "user")?.content ?? "";
     if (ASKED_TO_BE_CALLED.test(said) && !WILL_CALL.test(said))
       return JSON.stringify({ ok: false, error: "The customer asked to BE called ('call me'), so Riya calls them: use schedule_callback with customer_agreed false to check the time, and answer from its result." });
+    const saidLast = [...call.transcript].reverse().slice(0, 4).filter((t) => t.role === "user").map((t) => t.content).join(" ");
+    if (args.when_india) args.when_india = fixMeridiem(String(args.when_india), saidLast);
     const when = parseIndiaLocal(String(args.when_india ?? ""));
     if (!when) return JSON.stringify({ ok: false, error: "Give when_india as YYYY-MM-DDTHH:mm in India time, worked out from the current date and time. If they gave no time, just thank them; nothing needs noting." });
     if (when.getTime() < Date.now() - 5 * 60_000) return JSON.stringify({ ok: false, error: "That time has already passed. Check the date with the customer." });

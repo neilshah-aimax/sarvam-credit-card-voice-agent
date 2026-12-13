@@ -526,3 +526,13 @@ test("Goodbye detection: signing off, not a question", async () => {
   for (const t of ["ਚਲੋ ਜੀ, ਬਹੁਤ ਮਿਹਰਬਾਨੀ, ਰੱਬ ਰਾਖਾ।", "Okay thank you.", "ঠিক আছে, ধন্যবাদ।", "बस, धन्यवाद।", "Bye!"]) assert.ok(isGoodbye(t), t);
   for (const t of ["Thank you, and how do I apply?", "Thanks, please send me the link.", "धन्यवाद, लेकिन fees कितनी है?"]) assert.ok(!isGoodbye(t), t);
 });
+
+test("'Kal raat 11 baje' is 11 PM; 'raat 2 baje' stays 2 AM; morning stays morning", async () => {
+  const { fixMeridiem } = await import("../lib/callbacks.ts");
+  assert.equal(fixMeridiem("2026-12-14T11:00", "मुझे कल रात 11 बजे call back कीजिए।"), "2026-12-14T23:00");
+  assert.equal(fixMeridiem("2026-12-14T02:00", "रात 2 बजे call करना"), "2026-12-14T02:00");
+  assert.equal(fixMeridiem("2026-12-14T06:00", "call me at 6 in the evening"), "2026-12-14T18:00");
+  assert.equal(fixMeridiem("2026-12-14T11:00", "call me tomorrow at 11 in the morning"), "2026-12-14T11:00");
+  assert.equal(fixMeridiem("2026-12-14T23:00", "11 pm please"), "2026-12-14T23:00");
+  assert.equal(fixMeridiem("2026-12-14T08:00", "কাল রাত আটটায় ফোন করবেন"), "2026-12-14T20:00");
+});

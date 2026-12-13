@@ -376,3 +376,17 @@ export function namesCallbackTime(latest: string, previous: string) {
   return TIME_WORDS.test(latest) && (CALLBACK_WORDS.test(latest) || CALLBACK_WORDS.test(previous));
 }
 
+
+// "कल रात 11 बजे" is 11 PM, not 11 AM. When the customer's own words say evening or night and the hour
+// the model chose is 1 to 11 AM, move it to the afternoon or evening (night with 12 to 4 stays AM:
+// "रात 2 बजे" is 2 AM). Morning words, or an explicit AM, leave it alone.
+const EVENING = /\b(pm|p\.m\.?|evening|tonight|night)\b|शाम|रात|ਸ਼ਾਮ|ਰਾਤ|সন্ধ্যা|রাত|সন্ধে|સાંજ|રાત|संध्याकाळ|रात्री/i;
+const MORNING = /\b(am|a\.m\.?|morning)\b|सुबह|सवेरे|ਸਵੇਰ|সকাল|સવાર|सकाळ|दोपहर|ਦੁਪਹਿਰ|দুপুর|બપોર|दुपार/i;
+export function fixMeridiem(whenIndia: string, said: string) {
+  const m = String(whenIndia).match(/^(\d{4}-\d{2}-\d{2}[T ])(\d{1,2})(:\d{2}.*)$/);
+  if (!m || !EVENING.test(said) || MORNING.test(said)) return whenIndia;
+  const h = Number(m[2]);
+  const night = /\b(night|tonight)\b|रात|ਰਾਤ|রাত|રાત|रात्री/i.test(said);
+  const pm = night ? h >= 5 && h <= 11 : h >= 1 && h <= 11;
+  return pm ? `${m[1]}${String(h + 12).padStart(2, "0")}${m[3]}` : whenIndia;
+}

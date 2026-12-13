@@ -39,6 +39,9 @@ const SAFE_FALLBACK: Record<string, string> = {
   "gu-IN": "માફ કરશો, હું આ બીજી રીતે કહું. credit card વિશે હું આપની બીજી કઈ રીતે મદદ કરી શકું?",
 };
 
+// The customer says they are under 18.
+const UNDER_18 = /\b(i'?m|i am|age|aged)\s*(1[0-7])\b|\b(1[0-7])\s*(years?|yrs?)\s*old\b|(मैं|मेरी उम्र|उम्र)\s*(1[0-7])\s*(साल|वर्ष)|\b(1[0-7])\s*(साल|वर्ष)\s*(का|की|आहे|નો|ની)|আমার বয়স\s*(১[০-৭]|1[0-7])|(১[০-৭]|1[0-7])\s*বছর/i;
+
 // The customer asks whether Riya is a person.
 const ARE_YOU_HUMAN = /(real person|a human|are you (a )?(human|bot|robot|machine|recording|real)|is this a (bot|recording|machine)|\b(bot|robot|machine)\b.{0,20}\?|इंसान|असली (व्यक्ति|इंसान)|रोबोट|मशीन|बंदे हो|बंदा है|माणूस|ખરેખર માણસ|માણસ છો|ਬੰਦੇ|ਇਨਸਾਨ|ਮਸ਼ੀਨ|ਰੋਬੋਟ)/i;
 // Scripts of languages Riya doesn't speak: Punjabi (Gurmukhi), Bengali, Odia, Tamil, Telugu, Kannada, Malayalam.
@@ -143,6 +146,9 @@ export async function POST(req: NextRequest) {
         : liveApp && liveApp.status === "submitted"
           ? `\nApplication ${liveApp.id} is already submitted on this call. Do not resubmit; next is DigiLocker verification. Nothing is paid now; the joining fee is charged only if approved, on the first statement (only the secured card's deposit has a payment link).`
           : "") +
+      (UNDER_18.test(clean)
+        ? `\n\nTHIS TURN: the customer says they are under 18. Say kindly that credit cards are for 18 and over, suggest a parent's add-on card or applying once they turn 18. Do not describe any card's features, collect details, or offer an application.`
+        : "") +
       (isGoodbye(clean)
         ? `\n\nTHIS TURN: the customer is ending the call. In one or two short sentences thank them, give the customer care number ${CONTACT.phone}, and call end_call. Do not ask anything, offer anything or send anything.`
         : "") +
