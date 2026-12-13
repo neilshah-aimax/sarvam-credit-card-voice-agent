@@ -397,3 +397,6 @@ tr.catrow td { background: #f3f6fa; padding-top: 10px; }
 .kpis b.small { font-size: 14px; }
 .bubble.pending .dots { letter-spacing: 2px; opacity: 0.6; animation: riyaDots 1.2s ease-in-out infinite; }
 @keyframes riyaDots { 0%, 100% { opacity: 0.3; } 50% { opacity: 0.9; } }
+.panel.tradeoffs { border-left: 4px solid #f0b429; }
+.panel.tradeoffs ul { margin: 6px 0 0; padding-left: 18px; }
+.panel.tradeoffs li { margin: 4px 0; }

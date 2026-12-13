@@ -242,7 +242,12 @@ export async function POST(req: NextRequest) {
     const treeCards = String(customer.profile.tree_cards ?? "");
     // Checked against a tree run on THIS turn, so a need mentioned since the last run (driving, travel) counts.
     void treeCards;
-    if (reply && !ctx.ended && named && recommends.test(reply) && !attempted.has("recommend_cards")) {
+    // Not when the customer asked about a card by name: answering about the card they chose is not a recommendation.
+    const askedAbout = CARDS.some((c) => {
+      const short = c.name.replace("Aakash ", "").replace(" Card", "").toLowerCase();
+      return clean.toLowerCase().includes(short) || clean.toLowerCase().includes(short.split(" ")[0] + " " + (short.split(" ")[1] ?? ""));
+    });
+    if (reply && !ctx.ended && named && !askedAbout && recommends.test(reply) && !attempted.has("recommend_cards")) {
       call.toolLog.push("tree_check()");
       messages.push({ role: "assistant", content: reply });
       messages.push({ role: "system", content: `You recommended ${named.name} without the decision tree. Call recommend_cards now with everything the customer has said so far on this call (all the spending they named, including anything new in their last message, income, employment, credit history if they said it), then recommend from its result, including anything it says is not covered. Reply to the customer, not to this note.` });

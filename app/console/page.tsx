@@ -50,6 +50,19 @@ export default async function Console() {
           bank staff. Storage: {storageMode === "redis" ? "Upstash Redis (persistent)" : "temporary memory"}.
         </p>
 
+        <section className="panel tradeoffs">
+          <h3>Before you test: deliberate trade-offs</h3>
+          <p className="small muted">These are choices, not oversights. The full table, with what production would do, is in the README on GitHub.</p>
+          <ul className="small">
+            <li><b>Four conversation languages</b> (English, Hindi, Marathi, Gujarati). Punjabi or Bengali callers are understood, but Riya replies in Hindi or English, because a language counts as supported only when its compliance wording, SMS templates and test cases exist.</li>
+            <li><b>About 1.5 to 2 seconds a turn.</b> Speech-to-text runs per sentence; streaming was left out on purpose (it needs an always-on relay so the API key never reaches a browser).</li>
+            <li><b>Rules are enforced in code</b>, not just in instructions: consent to apply or to a callback time is checked against the customer&apos;s own words; every card suggestion must come from the decision tree; numbers are masked. Occasionally that makes Riya cautious; that is preferred to a compliance miss.</li>
+            <li><b>One card per need.</b> If a customer doesn&apos;t qualify for the card their need calls for, Riya says so and what it needs, rather than stretching another card.</li>
+            <li><b>Test scores move a few points run to run</b>: the grader is a language model too. Every round, fix and corrected test is logged on the Test suite page.</li>
+            <li><b>Simulated by design:</b> the phone line (a browser page), SMS, payments, KYC and the credit decision. Each is labelled where it happens.</li>
+          </ul>
+        </section>
+
         <section className="panel">
           <h3>How a call flows</h3>
           <ol className="stack">

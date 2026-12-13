@@ -361,7 +361,7 @@ export function recommendCards(args: RecommendArgs) {
           : `Age 21+; salaried Rs ${c.minMonthlyIncomeSalaried.toLocaleString("en-IN")}+ a month or self-employed ITR Rs ${c.minAnnualIncomeSelfEmployed.toLocaleString("en-IN")}+ a year; credit score about ${c.minCreditScore}+`,
     }));
   if (!ranked.length)
-    return { recommendations: [], decision_path: tree.path, not_eligible: notEligible, next: tree.ask, note: "No card yet. Do what 'next' says. Never guess a card." };
+    return { recommendations: [], decision_path: tree.path, not_eligible: notEligible, next: tree.ask, note: "No card can be recommended yet. First answer anything the customer asked (fees, features, a card they named) from the knowledge base; then do what 'next' says. Never guess a card." };
   return {
     recommendations: ranked,
     decision_path: tree.path,
