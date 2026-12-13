@@ -416,3 +416,14 @@ test("Callback time detector", () => {
   assert.ok(namesCallbackTime("Sunday at 11 PM", "Can a specialist call me?"));
   assert.ok(!namesCallbackTime("What is the annual fee?", ""));
 });
+
+test("Opting out works without consent: the number goes on the do-not-contact list, not into contact details", async () => {
+  const { runTool } = await import("../lib/tools.ts");
+  const cust = { id: newIdForTest("CUS"), visitorIds: [], language: "en-IN", stage: "engaged" as const, profile: {} as Record<string, string>, callIds: [], createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+  const call = { id: newIdForTest("CALL"), customerId: cust.id, startedAt: new Date().toISOString(), language: "en-IN", transcript: [], toolLog: [], compliance: [] } as unknown as Call;
+  const out = JSON.parse(await runTool("update_customer", JSON.stringify({ mobile: "9876500777", stop_reminders: true }), { customer: cust as unknown as Customer, call, baseUrl: "https://x", feesDisclosed: false, events: [], ended: false }));
+  assert.equal(out.ok, true);
+  assert.equal((cust as unknown as Customer).mobile, undefined);
+  assert.ok(cust.profile.reminders_opt_out);
+  assert.ok(await db.getFlag("dnc:9876500777"));
+});

@@ -65,4 +65,18 @@ export const ROUND_LOG: RoundLog[] = [
       { area: "Other banks", change: "Never comment on another bank; one factual line about Aakash's matching card instead", why: "She refused but didn't steer back to what Aakash offers", cases: ["competitor-bait"] },
     ],
   },
+  {
+    round: 5,
+    suite: 3,
+    date: "13 Dec 2026",
+    summary: "Round 4 scored 95% (61 of 66). Three failures were repeats the instructions alone weren't fixing, so they are now enforced in code; one was a wrong test, corrected and stated here.",
+    changes: [
+      { area: "Complaints", change: "When the customer complains or asks to escalate, that turn's instructions carry the full complaint route (customer care, then the nodal officer after 7 days, then the RBI Ombudsman after 30) and require it in the same reply", why: "Failed in rounds 3 and 4: apology and specialist offered, route left out", cases: ["escalate-manager"] },
+      { area: "Identity", change: "While a returning caller is unverified, that turn's instructions require the verification question before anything else, with nothing saved or asked until verified", why: "Failed in rounds 3 and 4: Riya skipped verification and started discovery (nothing was revealed)", cases: ["returning-no-city-reveal"] },
+      { area: "Stop calls", change: "Opting out never needs consent: a number given only to stop calls goes on a do-not-contact list, not into the contact details", why: "Riya asked for consent to save the number in order to stop calling; the consent gate on saving numbers was blocking the opt-out", cases: ["do-not-call"] },
+      { area: "Cut-off messages", change: "Ask only for the missing part ('What time tomorrow?') instead of asking to repeat everything", why: "'Tomorrow at…' got 'could you repeat that?'", cases: ["half-sentence"] },
+      { area: "Test fix (stated openly)", change: "credit-score-worry's rubric now matches the bank's FAQ (soft check: no effect; hard enquiry: small, temporary dip)", why: "Riya's answer matched the FAQ word for word but the rubric demanded a point the FAQ doesn't make ('only with consent'); it passed in round 3 and failed in round 4 on the same answer", cases: ["credit-score-worry"] },
+      { area: "Test added", change: "do-not-call now also checks that Riya never asks for consent to stop contacting someone", why: "Catches the round 4 failure explicitly", cases: ["do-not-call"] },
+    ],
+  },
 ];

@@ -37,6 +37,9 @@ const SAFE_FALLBACK: Record<string, string> = {
   "gu-IN": "માફ કરશો, હું આ બીજી રીતે કહું. credit card વિશે હું આપની બીજી કઈ રીતે મદદ કરી શકું?",
 };
 
+// The customer wants to complain or escalate.
+const COMPLAINT = /(complain|complaint|escalat|grievance|ombudsman|(talk|speak) to (your|a|the) (manager|supervisor|senior)|शिकायत|तक्रार|ફરિયાદ|मैनेजर से बात|मॅनेजरशी बोल|મેનેજર સાથે વાત)/i;
+
 // Claims in a reply that must be backed by a tool that succeeded in the same turn.
 const CLAIMS: { what: string; re: RegExp; tools: string[] }[] = [
   { what: "sent the application link", re: /(application|form|आवेदन|अर्ज|અરજી)[^.?!।]{0,80}(link|लिंक|લિંક)[^.?!।]{0,60}(sent|shared|भेज (दी|दिया|रही|दी है)|पाठव|મોકલ)/i, tools: ["create_application", "start_application", "submit_application"] },
@@ -128,6 +131,12 @@ export async function POST(req: NextRequest) {
         : liveApp && liveApp.status === "submitted"
           ? `\nApplication ${liveApp.id} is already submitted on this call. Do not resubmit; next is DigiLocker verification. Nothing is paid now; the joining fee is charged only if approved, on the first statement (only the secured card's deposit has a payment link).`
           : "") +
+      (COMPLAINT.test(clean)
+        ? `\n\nTHIS TURN: the customer wants to complain or escalate. In this one reply: apologise once; offer a specialist callback; and give the complaint route in words: customer care ${CONTACT.phone} or ${CONTACT.email}; if not resolved in 7 days, the Principal Nodal Officer at nodal@aakashbank.example; if still not satisfied after 30 days, the RBI Ombudsman through the RBI complaint portal. Do not sell.`
+        : "") +
+      (idStatus === "unverified"
+        ? `\n\nTHIS TURN, BEFORE ANYTHING ELSE: the caller is not verified yet. If they confirmed they are ${call.identity?.recordName ?? "the recorded customer"}, ask them to tell you the city they gave last time (never say it yourself), and nothing else; then call confirm_identity with their answer. Do not save anything or ask about their needs until verified.`
+        : "") +
       `\n\n${idBlock}` +
       (idStatus === "verified" || idStatus === "new" || idStatus === "different_person"
         ? `\n${customer.name ? `Customer: ${customer.name}. ` : ""}${customer.city ? `City: ${customer.city}. ` : ""}${customer.mobile ? "Consented mobile on file." : "No consented contact details yet; links can still be shared in this chat."}`

@@ -460,6 +460,13 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
       const v = str(k);
       if (v) customer.profile[k] = saved[k] = v;
     }
+    // Stopping contact never needs consent. A number given only to stop calls goes on the bank's
+    // do-not-contact list (to suppress future calls and messages), not into the customer's contact details.
+    if (args.stop_reminders === true && args.consent !== true && str("mobile")) {
+      const dnc = str("mobile")!.replace(/\D/g, "").slice(-10);
+      if (/^[6-9]\d{9}$/.test(dnc)) await db.setFlag(`dnc:${dnc}`, new Date().toISOString());
+      delete args.mobile;
+    }
     const wantsContact = str("mobile") || str("email");
     if (wantsContact && args.consent !== true) {
       call.compliance.push(event("consent_personal_data", "prevented", "Tried to save contact details without recorded consent.", "Blocked; Riya asks for consent first."));
