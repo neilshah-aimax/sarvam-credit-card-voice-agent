@@ -49,6 +49,9 @@ const VERIFY_Q: Record<string, (name: string) => string> = {
   "gu-IN": (n) => `આભાર${n ? ` ${n} જી` : ""}. આપની સુરક્ષા માટે, ગયા વખતે આપે અમને કયું શહેર જણાવ્યું હતું?`,
 };
 
+// The customer asks not to be interrupted, or trails off mid-sentence ("so my address is", "and the").
+const LET_ME_FINISH = /(don'?t cut me|stop (cutting|interrupting)|let me (finish|complete|speak|talk)|don'?t interrupt|wait,? (wait|let)|hold on|one (second|minute)|बीच में (मत|न)|मुझे (बोलने|पूरा) (दो|करने दो)|रुको|रुकिए|एक (मिनट|सेकंड)|थांबा|મને બોલવા દો|ਰੁਕੋ|আমাকে বলতে দিন|দাঁড়ান)|(\b(and|the|so|my|address is|number is|pin code is|code is|street is)|\bमेरा (पता|address)( है)?|और)[.,\s]*$/i;
+
 // Another bank or its card.
 const COMPETITOR = /\b(hdfc|icici|sbi|axis|kotak|amex|american express|citi|citibank|indusind|yes bank|rbl|idfc|au bank|bob|bank of baroda|pnb|diners|regalia|millennia|onecard|slice)\b|एचडीएफसी|आईसीआईसीआई|एसबीआई/i;
 
@@ -162,6 +165,9 @@ export async function POST(req: NextRequest) {
         : liveApp && liveApp.status === "submitted"
           ? `\nApplication ${liveApp.id} is already submitted on this call. Do not resubmit; next is DigiLocker verification. Nothing is paid now; the joining fee is charged only if approved, on the first statement (only the secured card's deposit has a payment link).`
           : "") +
+      (LET_ME_FINISH.test(clean)
+        ? `\n\nTHIS TURN: the customer wants to finish speaking (or stopped mid-sentence). Reply with at most three words, such as "Sure, go ahead." Do not apologise at length, ask anything, or repeat a question.`
+        : "") +
       (ASKED_TO_BE_CALLED.test(clean) && !WILL_CALL.test(clean)
         ? `\n\nTHIS TURN: the customer wants YOU to call THEM. Use schedule_callback (customer_agreed false) to check the time and answer from its result. Do not talk about being available 24/7; that is only for when they call you.`
         : "") +

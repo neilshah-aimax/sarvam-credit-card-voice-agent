@@ -559,3 +559,11 @@ test("'Mujhe ... kal raat 11 baje call back kijiye' asks to BE called", async ()
   assert.equal(out.ok, false);
   assert.match(out.error, /schedule_callback/);
 });
+
+test("Let-me-finish detection: asks or trails off, not ordinary sentences", async () => {
+  const src = (await import("node:fs")).readFileSync(new URL("../app/api/chat/route.ts", import.meta.url), "utf8");
+  const m = src.match(/const LET_ME_FINISH = (\/.*\/i);/)!;
+  const re = eval(m[1]) as RegExp;
+  for (const t of ["Please don't cut me off, let me.", "Yes, please don't cut me off, let me complete. So my address is.", "Wait, wait.", "रुको, मेरा पता है", "and"]) assert.ok(re.test(t), t);
+  for (const t of ["मेरी salary 15 हज़ार महीना है।", "My name is Neil.", "What is the annual fee?", "Online shopping.", "I travel a lot for work."]) assert.ok(!re.test(t), t);
+});

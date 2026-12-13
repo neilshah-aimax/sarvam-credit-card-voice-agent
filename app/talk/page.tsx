@@ -349,15 +349,43 @@ export default function Talk() {
 
   // Resolves with what happened: played, failed (voice error or blocked) or interrupted (a new turn began).
   const REVEAL_MAX_MS = 3000;
+  // A clip that never starts (6 s) or stops progressing (5 s) counts as failed, so a stalled download
+  // never leaves Riya "speaking" in silence; the caller retries it once, then moves on.
   const playAudio = (a: HTMLAudioElement, myTurn: number, onStart: () => void) =>
     new Promise<"played" | "failed" | "interrupted">((resolve) => {
       if (myTurn !== turnIdRef.current) return resolve("interrupted");
       let started = false;
-      a.addEventListener("playing", () => { started = true; onStart(); }, { once: true });
-      a.addEventListener("ended", () => resolve("played"), { once: true });
-      a.addEventListener("error", () => resolve(started ? "played" : "failed"), { once: true });
-      a.addEventListener("pause", () => resolve(started ? (myTurn === turnIdRef.current ? "played" : "interrupted") : "interrupted"), { once: true });
-      a.play().catch(() => resolve("failed"));
+      let settled = false;
+      let lastPos = -1;
+      let lastMove = Date.now();
+      const finish = (r: "played" | "failed" | "interrupted") => {
+        if (settled) return;
+        settled = true;
+        clearInterval(watch);
+        resolve(r);
+      };
+      const t0 = Date.now();
+      const watch = setInterval(() => {
+        if (myTurn !== turnIdRef.current) return finish("interrupted");
+        if (!started && Date.now() - t0 > 6000) {
+          a.pause();
+          return finish("failed");
+        }
+        if (started && !a.paused && !a.ended) {
+          if (a.currentTime !== lastPos) {
+            lastPos = a.currentTime;
+            lastMove = Date.now();
+          } else if (Date.now() - lastMove > 5000) {
+            a.pause();
+            finish("failed");
+          }
+        }
+      }, 500);
+      a.addEventListener("playing", () => { started = true; lastMove = Date.now(); onStart(); }, { once: true });
+      a.addEventListener("ended", () => finish("played"), { once: true });
+      a.addEventListener("error", () => finish(started ? "played" : "failed"), { once: true });
+      a.addEventListener("pause", () => finish(started ? (myTurn === turnIdRef.current ? "played" : "interrupted") : "interrupted"), { once: true });
+      a.play().catch(() => finish("failed"));
     });
 
   // The greeting's voice is requested while the call is still setting up; speak() picks it up.

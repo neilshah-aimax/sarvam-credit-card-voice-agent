@@ -44,7 +44,7 @@ const AGE_SAID = /(\b\d{1,2}\s*(years?|yrs?)\s*old\b|\b(i'?m|i am|age|aged)\s*\d
 
 // Credit history, from the customer's own words.
 const HAS_HISTORY = /(cibil|credit score|experian|\bEMI\b|loan|existing card|already have a (credit )?card|ईएमआई|लोन|सिबिल|स्कोर|पहले से card|કાર્ડ છે|ਲੋਨ|ਸਿਬਿਲ)/i;
-const NO_HISTORY = /(first (credit )?card|never (had|taken)|no (loan|credit history|card)|new to credit|पहला card|पहली बार|कभी (कोई )?(loan|card|लोन)|कोई loan नहीं|कोई card नहीं|पहिलं|पहिले card|પહેલું કાર્ડ|ਪਹਿਲਾ card|student)/i;
+const NO_HISTORY = /(first (credit )?card|^\s*(it'?s )?(my )?first one|पहला वाला|पहला ही|never (had|taken)|no (loan|credit history|card)|new to credit|पहला card|पहली बार|कभी (कोई )?(loan|card|लोन)|कोई loan नहीं|कोई card नहीं|पहिलं|पहिले card|પહેલું કાર્ડ|ਪਹਿਲਾ card|student)/i;
 
 // The customer mentions income (not spending) in their last words.
 const INCOME_WORDS = /(income|salary|earn|ITR|in hand|take home|कमाई|कमाता|कमाती|तनख्वाह|सैलरी|आय|आमदनी|पगार|उत्पन्न|આવક|પગાર|ਕਮਾਈ|ਤਨਖਾਹ|ਆਮਦਨ)/i;
@@ -497,6 +497,15 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
     const words = call.transcript.filter((t) => t.role === "user").map((t) => t.content).join(" ");
     if (HAS_HISTORY.test(words)) args.has_credit_history = true;
     else if (args.has_credit_history === false && !NO_HISTORY.test(words)) delete args.has_credit_history;
+    // What the customer told us is saved as soon as it is used, so the application form is pre-filled and
+    // Riya never asks again later in the call.
+    if (args.employment && args.employment !== "unknown") customer.profile.employment ??= String(args.employment);
+    if (Number(args.monthly_income_inr) > 0 && !customer.profile.income_range)
+      customer.profile.income_range = args.employment === "self-employed"
+        ? `ITR about Rs ${(Number(args.monthly_income_inr) * 12).toLocaleString("en-IN")} a year`
+        : `about Rs ${Number(args.monthly_income_inr).toLocaleString("en-IN")} a month`;
+    if (args.has_credit_history !== undefined) customer.profile.existing_card ??= args.has_credit_history ? "yes" : "no (first card)";
+    if (Array.isArray(args.spend_categories) && args.spend_categories.length) customer.profile.spend_categories ??= (args.spend_categories as string[]).join(", ");
     const result = recommendCards(args as RecommendArgs);
     // Remembered so the chat route can check that any card Riya recommends is one the tree chose.
     customer.profile.tree_cards = result.recommendations.map((r) => r.name).join(" | ");
