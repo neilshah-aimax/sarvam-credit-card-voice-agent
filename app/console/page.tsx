@@ -20,7 +20,7 @@ const STACK = [
   { name: "Credit decision engine (simulated)", role: "Underwriting", detail: "Bureau report, policy rules, credit limit; refers borderline cases to a credit officer", kind: "data", href: "/decisions" },
   { name: "Card management system (simulated)", role: "Issue and activate", detail: "Card issued, dispatched, activated with OTP; closed if not activated in 30 days", kind: "data", href: "/decisions" },
   { name: "Messaging gateway", role: "SMS and email", detail: "Application, payment, callback and card-detail messages", kind: "data", href: "/inbox" },
-  { name: "Callback scheduler", role: "Booked callbacks", detail: "Reminder at the booked time, within 9 AM to 8 PM", kind: "data", href: "/callbacks" },
+  { name: "Callback scheduler", role: "Booked callbacks", detail: "Reminder at the booked time the customer agreed to", kind: "data", href: "/callbacks" },
   { name: "Call records and analytics", role: "After the call", detail: "Transcript, summary, sentiment and willingness to buy", kind: "data", href: "/analytics" },
 ];
 

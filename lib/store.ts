@@ -92,13 +92,15 @@ export type Callback = {
   language: string;
   /** The customer asked for a human specialist rather than Riya */
   specialist?: boolean;
+  /** The customer explicitly asked for, and confirmed, a time outside the default 10 AM to 9 PM window */
+  outsideHoursConsent?: boolean;
   status: "scheduled" | "reminder_sent" | "completed" | "cancelled";
   reminderSentAt?: string;
   completedCallId?: string;
   createdAt: string;
 };
 
-export type TurnMetrics = { at: string; stt?: number; llm?: number; ttsFirst?: number; total?: number; lang?: string; merged?: boolean; typed?: boolean };
+export type TurnMetrics = { at: string; stt?: number; sttServer?: number; audio?: number; llm?: number; ttsFirst?: number; total?: number; lang?: string; merged?: boolean; typed?: boolean };
 
 export type Customer = {
   id: string;

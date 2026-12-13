@@ -10,7 +10,7 @@ import { checkAgentReply, scrubCustomerText, countDeclines, complianceState } fr
 import { openingLine, partOfDay } from "../lib/greetings.ts";
 import { advanceStage } from "../lib/store.ts";
 import { toSpeech, indianWords } from "../lib/speech.ts";
-import { parseIndiaLocal, validateCallbackTime } from "../lib/callbacks.ts";
+import { checkCallbackSlot, parseIndiaLocal, validateCallbackTime } from "../lib/callbacks.ts";
 import { confirmIdentity, identityContext, normCity, sameName, nameProblem, firstName } from "../lib/identity.ts";
 import { runMigrations } from "../lib/migrations.ts";
 import { render } from "../lib/templates.ts";
@@ -123,9 +123,34 @@ test("callbacks: India time, calling hours, future only", () => {
   const tomorrow6pm = parseIndiaLocal("2026-12-13T18:00")!;
   assert.equal(tomorrow6pm.toISOString(), "2026-12-13T12:30:00.000Z");
   assert.equal(validateCallbackTime(tomorrow6pm, now), null);
-  assert.match(validateCallbackTime(parseIndiaLocal("2026-12-13T21:30")!, now)!, /9 AM and 8 PM/);
   assert.match(validateCallbackTime(parseIndiaLocal("2026-12-12T10:00")!, now)!, /passed/);
   assert.equal(parseIndiaLocal("tomorrow"), null);
+});
+
+test("callbacks: Riya at 11 PM with consent, specialists in working hours, slots offered", () => {
+  const now = new Date("2026-12-12T23:30:00Z"); // Sun 13 Dec, 5 AM in India
+  const elevenPm = parseIndiaLocal("2026-12-14T23:00")!;
+  // Riya: outside 10 AM-9 PM needs the customer's confirmation, then it is allowed.
+  const ask = checkCallbackSlot(elevenPm, {}, now);
+  assert.equal(ask.ok, false);
+  assert.ok(!ask.ok && ask.needsConsent && /TRAI/.test(ask.error) && !/working hours/.test(ask.error));
+  assert.deepEqual(checkCallbackSlot(elevenPm, { outsideHoursConsent: true }, now), { ok: true, outsideDefaultHours: true });
+  assert.equal(checkCallbackSlot(parseIndiaLocal("2026-12-14T20:00")!, {}, now).ok, true); // 8 PM is inside the window
+  // Not even with consent at 1 AM: quiet hours, with nearby slots to offer.
+  const late = checkCallbackSlot(parseIndiaLocal("2026-12-15T01:00")!, { outsideHoursConsent: true }, now);
+  assert.ok(!late.ok && late.alternatives && late.alternatives.length >= 2);
+  // Specialist: working hours are the reason; three slots on at least two days.
+  const sp = checkCallbackSlot(elevenPm, { specialist: true }, now);
+  assert.ok(!sp.ok && /Monday to Saturday, 10 AM to 7 PM/.test(sp.error));
+  const days = new Set(!sp.ok ? sp.alternatives!.map((a) => a.when_india.slice(0, 10)) : []);
+  assert.ok(!sp.ok && sp.alternatives!.length === 3 && days.size >= 2);
+  for (const a of !sp.ok ? sp.alternatives! : []) {
+    const h = Number(a.when_india.slice(11, 13));
+    assert.ok(h >= 10 && h < 19, a.when_india);
+  }
+  // Sunday is closed for specialists.
+  assert.equal(checkCallbackSlot(parseIndiaLocal("2026-12-20T12:00")!, { specialist: true }, now).ok, false);
+  assert.equal(checkCallbackSlot(parseIndiaLocal("2026-12-21T12:00")!, { specialist: true }, now).ok, true);
 });
 
 test("identity: verify before recalling, new row for a different person", async () => {

@@ -10,7 +10,7 @@ import { sendMessage } from "./messaging.ts";
 import { render, type TemplateKind } from "./templates.ts";
 import { addJourney, advanceStage, db, mergeCustomers, newId, type Application, type Call, type Customer, type Message, type Payment } from "./store.ts";
 import { CONTACT } from "./greetings.ts";
-import { formatIndia, parseIndiaLocal, validateCallbackTime } from "./callbacks.ts";
+import { checkCallbackSlot, formatIndia, parseIndiaLocal } from "./callbacks.ts";
 import { confirmIdentity, firstName, nameProblem, sameName } from "./identity.ts";
 
 export type ToolEvent =
@@ -181,7 +181,7 @@ export const TOOL_SPECS = [
     type: "function" as const,
     function: {
       name: "send_payment_link",
-      description: "Send a secure payment link for the card's joining fee (or the fixed deposit for the Starter Secured Card) when the customer asks for it or agrees.",
+      description: "Send a secure payment link for the fixed deposit behind the Starter Secured Card. Other cards never need an upfront payment: their joining fee is billed on the card's first statement after approval and activation.",
       parameters: { type: "object", properties: { card: { type: "string" }, channel: channelProp }, required: ["card"] },
     },
   },
@@ -189,16 +189,18 @@ export const TOOL_SPECS = [
     type: "function" as const,
     function: {
       name: "schedule_callback",
-      description: "Book a callback at a time the customer chooses (9 AM to 8 PM India time, up to 30 days ahead), with their consent and a consented mobile number. Use the current India date and time given in the instructions to work out the exact date.",
+      description: "Book a callback at the exact date and time the customer has agreed to, with a consented mobile number. Riya (AI) calls 10 AM to 9 PM by default, and 7 AM to 11 PM if the customer explicitly asks for a time outside that window and confirms it. Specialists (humans) call Monday to Saturday, 10 AM to 7 PM. If the time is not possible, the result explains why and lists slots to offer. Use the current India date and time given in the instructions to work out the exact date.",
       parameters: {
         type: "object",
         properties: {
           when_india: { type: "string", description: "Exact India local date and time, format YYYY-MM-DDTHH:mm, e.g. 2026-12-14T18:00" },
           as_said: { type: "string", description: "The time in the customer's words, e.g. 'tomorrow at 6 pm'" },
           topic: { type: "string", description: "What the callback is about, e.g. 'Travel Plus card application'" },
-          with_specialist: { type: "boolean", description: "True if the customer asked for a human specialist" },
+          with_specialist: { type: "boolean", description: "True if a human specialist must call (the customer asked for a person, or the question needs one, e.g. refunds or complaints)" },
+          customer_agreed: { type: "boolean", description: "True only if the customer clearly said yes to this exact date and time. A question, a half sentence or silence is not a yes." },
+          outside_hours_consent: { type: "boolean", description: "True only after the customer confirmed they want Riya to call at a time outside 10 AM to 9 PM" },
         },
-        required: ["when_india", "topic"],
+        required: ["when_india", "topic", "customer_agreed"],
       },
     },
   },
@@ -572,7 +574,7 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
     return JSON.stringify({
       ok: true,
       application_id: app.id,
-      note: "Tell the customer: application submitted, reference number (read it out), approval depends on the bank's checks, and the one remaining step is identity verification with DigiLocker using the button on their screen or the SMS link. Then offer the joining-fee payment link if the card has a fee.",
+      note: "Tell the customer: application submitted, reference number (read it out), approval depends on the bank's checks, and the one remaining step is identity verification with DigiLocker using the button on their screen or the SMS link. Say nothing is paid now: the joining fee is charged only if approved, on the first statement. Only for the Starter Secured Card, offer the fixed-deposit payment link.",
     });
   }
 
@@ -620,18 +622,23 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
     const secured = card.minCreditScore === null;
     // Fees are collected only for an application the customer has submitted (the fixed deposit for the
     // secured card can be funded once the application exists).
+    if (!secured)
+      return JSON.stringify({
+        ok: false,
+        nothing_to_pay: true,
+        say: `Nothing is paid now. The ${card.name} joining fee of Rs ${card.joiningFee} plus 18% GST (Rs ${Math.round(card.joiningFee * 1.18)} in total) is charged only if the card is approved, and appears on the card's first statement. If the application is not approved, nothing is charged. If an approved card is never activated, the bank closes it within 30 days at no cost (RBI rule).`,
+      });
     const myApps = (await db.listApplications()).filter((a) => a.customerId === customer.id);
     if (!myApps.some((a) => a.status === "submitted" || (secured && a.card === card.name)))
       return JSON.stringify({ ok: false, error: "A payment link can be sent only after the application is submitted. Offer to complete the application first (live on this call or by link)." });
-    const amount = secured ? 10000 : Math.round(card.joiningFee * 1.18);
-    const purpose = secured ? `Fixed deposit for ${card.name}` : `Joining fee for ${card.name} (incl. 18% GST)`;
-    if (!secured && card.joiningFee === 0) return JSON.stringify({ ok: false, error: "This card has no joining fee, so no payment is needed." });
+    const amount = 10000;
+    const purpose = `Fixed deposit for ${card.name}`;
     const pay: Payment = { id: newId("PAY"), customerId: customer.id, amount, purpose, card: card.name, applicationId: call.applicationId, status: "pending", createdAt: new Date().toISOString() };
     const sent = await deliver(ctx, { kind: "payment", template: "payment_link", vars: { amount: `Rs ${amount.toLocaleString("en-IN")}`, purpose }, link: `${ctx.baseUrl}/pay/${pay.id}`, ref: { type: "pay", id: pay.id }, channel: args.channel as string | undefined });
     addJourney(pay, "link_sent", sent.channel === "chat" ? "in chat" : `by ${sent.channel} and in chat`);
     await db.savePayment(pay);
     events.push({ kind: "payment", id: pay.id, amount, link: sent.chatLink, channel: sent.channel, to: sent.to });
-    return JSON.stringify({ ok: true, amount, purpose, shared: sent.channel === "chat" ? "in this chat" : `by ${sent.channel} and in this chat` });
+    return JSON.stringify({ ok: true, amount, purpose, say: "This is a Rs 10,000 fixed deposit in the customer's name that backs the card, not a fee; it earns interest and is returned when the card is closed.", shared: sent.channel === "chat" ? "in this chat" : `by ${sent.channel} and in this chat` });
   }
 
   if (name === "schedule_callback") {
@@ -640,8 +647,14 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
     const contact = contactFor(customer, "sms");
     const when = parseIndiaLocal(String(args.when_india ?? ""));
     if (!when) return JSON.stringify({ ok: false, error: "Give when_india as YYYY-MM-DDTHH:mm in India time, worked out from the current date and time." });
-    const problem = validateCallbackTime(when);
-    if (problem) return JSON.stringify({ ok: false, error: problem });
+    const specialist = args.with_specialist === true;
+    const check = checkCallbackSlot(when, { specialist, outsideHoursConsent: args.outside_hours_consent === true });
+    if (!check.ok) {
+      call.toolLog.push(`callback_slot_refused(${String(args.when_india)}, ${specialist ? "specialist" : "riya"})`);
+      return JSON.stringify({ ok: false, booked: false, asked_for: formatIndia(when), error: check.error, needs_consent: check.needsConsent ?? false, slots_to_offer: check.alternatives?.map((a) => a.label), slots_when_india: check.alternatives?.map((a) => a.when_india) });
+    }
+    if (args.customer_agreed !== true)
+      return JSON.stringify({ ok: false, booked: false, error: `Nothing is booked yet. Ask the customer: "Shall I book the callback for ${formatIndia(when)}?" and book only after a clear yes.` });
     const topic = String(args.topic ?? customer.profile.interested_card ?? "credit cards").slice(0, 120);
     const cb = {
       id: newId("CB"),
@@ -652,7 +665,8 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
       topic,
       card: customer.profile.interested_card,
       language: call.language,
-      specialist: args.with_specialist === true,
+      specialist,
+      outsideHoursConsent: check.outsideDefaultHours || undefined,
       status: "scheduled" as const,
       createdAt: new Date().toISOString(),
     };
@@ -671,7 +685,7 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
     });
     customer.stage = advanceStage(customer.stage, "callback");
     events.push({ kind: "callback", time: label });
-    return JSON.stringify({ ok: true, booked_for: label, reference: cb.id, note: "Confirm the day and time back to the customer in words." });
+    return JSON.stringify({ ok: true, booked_for: label, caller: specialist ? "a specialist" : "Riya (AI)", outside_default_hours_with_consent: check.outsideDefaultHours, reference: cb.id, note: "Confirm the day, time and who will call back in words." });
   }
 
   if (name === "send_info") {

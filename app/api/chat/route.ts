@@ -110,7 +110,7 @@ export async function POST(req: NextRequest) {
       (liveApp && liveApp.status === "draft"
         ? `\nLIVE APPLICATION ${liveApp.id} for ${liveApp.card} is open on the customer's screen. Still missing: ${missingFields(liveApp.fields).join(", ") || "nothing: read the details back, restate fees, then ask for a clear yes to submit"}. Save each answer with fill_application.`
         : liveApp && liveApp.status === "submitted"
-          ? `\nApplication ${liveApp.id} is already submitted on this call. Do not resubmit; next is DigiLocker verification and the joining-fee payment link if relevant.`
+          ? `\nApplication ${liveApp.id} is already submitted on this call. Do not resubmit; next is DigiLocker verification. Nothing is paid now; the joining fee is charged only if approved, on the first statement (only the secured card's deposit has a payment link).`
           : "") +
       `\n\n${idBlock}` +
       (idStatus === "verified" || idStatus === "new" || idStatus === "different_person"
@@ -141,6 +141,16 @@ export async function POST(req: NextRequest) {
         break;
       }
     }
+    // The model sometimes finishes its tool calls without any words for the customer. Ask once more for
+    // the spoken reply (no tools) instead of falling back to a generic line that ignores what they said.
+    if (!reply) {
+      const again = await callLLM(
+        [...messages, { role: "system", content: "Now write your spoken reply to the customer's last message, in their language, in one to three short sentences, based on the tool results above. Reply with the text only." }],
+        { tools: false, maxTokens: 300 },
+      ).catch(() => null);
+      reply = cleanForSpeech(again?.message.content ?? "");
+      call.toolLog.push(reply ? "empty_reply_recovered" : "fallback_spoken(empty_reply)");
+    }
     if (!reply) reply = SAFE_FALLBACK[lang] ?? SAFE_FALLBACK["en-IN"];
 
     // 3. Pre-speech guard: block and rewrite any reply that breaks a rule.
@@ -161,6 +171,7 @@ export async function POST(req: NextRequest) {
       ).catch(() => null);
       const fixed = cleanForSpeech(fix?.message.content ?? "");
       violations = fixed ? checkAgentReply(fixed, { declines, pitchingCard: false }) : violations;
+      if (!fixed || violations.length) call.toolLog.push(`fallback_spoken(guard: ${violations.map((v) => v.rule).join(",") || "no rewrite"})`);
       reply = fixed && !violations.length ? fixed : SAFE_FALLBACK[lang] ?? SAFE_FALLBACK["en-IN"];
     }
 

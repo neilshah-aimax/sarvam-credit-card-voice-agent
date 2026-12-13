@@ -239,7 +239,7 @@ export default function Talk() {
       a.play().catch(done);
     });
 
-  const speak = useCallback(async (reply: string, myTurn: number, timing?: { t0: number; stt?: number; llm?: number; merged?: boolean; typed?: boolean }) => {
+  const speak = useCallback(async (reply: string, myTurn: number, timing?: { t0: number; stt?: number; sttServer?: number; audio?: number; llm?: number; merged?: boolean; typed?: boolean }) => {
     const hint = curLangRef.current;
     lastReplyRef.current = reply;
     // Numbers, phone numbers, reference IDs and abbreviations are rewritten so the voice reads them correctly.
@@ -262,7 +262,7 @@ export default function Talk() {
           if (pendingRef.current?.turn === myTurn) pendingRef.current.heard = true;
           if (timing) {
             const now = Date.now();
-            report({ stt: timing.stt, llm: timing.llm, ttsFirst: now - requestedAt, total: now - timing.t0, lang: hint, merged: timing.merged, typed: timing.typed });
+            report({ stt: timing.stt, sttServer: timing.sttServer, audio: timing.audio, llm: timing.llm, ttsFirst: now - requestedAt, total: now - timing.t0, lang: hint, merged: timing.merged, typed: timing.typed });
           }
         }
       });
@@ -304,7 +304,7 @@ export default function Talk() {
   };
 
   const respond = useCallback(
-    async (message: string, myTurn: number, timing: { t0: number; stt?: number; merged?: boolean; typed?: boolean; previousText?: string }) => {
+    async (message: string, myTurn: number, timing: { t0: number; stt?: number; sttServer?: number; audio?: number; merged?: boolean; typed?: boolean; previousText?: string }) => {
       setS("thinking");
       const sentAt = Date.now();
       const r = await fetch("/api/chat", {
@@ -480,7 +480,7 @@ export default function Talk() {
           try {
             if (merged) await prev!.done; // the earlier request must finish before the server replaces it
             if (myTurn !== turnIdRef.current) return;
-            await respond(transcript, myTurn, { t0, stt, merged, previousText: merged ? prev!.text : undefined });
+            await respond(transcript, myTurn, { t0, stt, sttServer: typeof data.ms === "number" ? data.ms : undefined, audio: Math.round((audio.length / 16000) * 1000), merged, previousText: merged ? prev!.text : undefined });
           } catch (e) {
             if (myTurn === turnIdRef.current) {
               setError((e as Error).message);

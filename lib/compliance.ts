@@ -34,7 +34,7 @@ export const RULES: Rule[] = [
   { id: "professional_language", title: "Professional, respectful language at all times", source: "BCSBI Code of Bank's Commitment to Customers", what: "No slang, sarcasm, casual or abusive words, even if the customer is upset." },
   { id: "human_option", title: "Human help offered when asked", source: "RBI grievance-redressal expectations", what: "A specialist callback is offered whenever the customer asks for a person or is unhappy." },
   { id: "contact_info", title: "Contact and grievance details shared at close", source: "RBI Integrated Ombudsman Scheme 2021; grievance-redressal norms", what: "Customer care number, hours and email are given before the call ends." },
-  { id: "calling_hours", title: "Calling hours and Do-Not-Disturb", source: "TRAI TCCCPR 2018 (amended 2025)", what: "Not applicable: the customer started this call. Callbacks are booked only with consent, 9 AM to 8 PM." },
+  { id: "calling_hours", title: "Calling hours and Do-Not-Disturb", source: "TRAI TCCCPR 2018 (amended 2025)", what: "Not applicable: the customer started this call. Callbacks are booked only for a time the customer agreed to: Riya calls 10 AM to 9 PM (TRAI default for sales calls), or 7 AM to 11 PM if the customer explicitly asks for and confirms a time outside that window; specialists call Monday to Saturday, 10 AM to 7 PM." },
 ];
 
 // ---------- patterns ----------

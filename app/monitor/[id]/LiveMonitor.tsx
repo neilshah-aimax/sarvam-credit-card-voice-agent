@@ -133,11 +133,11 @@ export function LiveMonitor({ id }: { id: string }) {
             </div>
             {metrics.length > 0 && (
               <table className="crm small" style={{ marginTop: 8 }}>
-                <thead><tr><th>Turn</th><th>STT</th><th>Model</th><th>Voice</th><th>Total</th><th></th></tr></thead>
+                <thead><tr><th>Turn</th><th>Speech</th><th>STT</th><th>Model</th><th>Voice</th><th>Total</th><th></th></tr></thead>
                 <tbody>
                   {metrics.slice(-12).map((m, i) => (
                     <tr key={i}>
-                      <td>{t(m.at)}</td><td>{ms(m.stt)}</td><td>{ms(m.llm)}</td><td>{ms(m.ttsFirst)}</td><td><b>{ms(m.total)}</b></td>
+                      <td>{t(m.at)}</td><td className="muted">{m.audio ? ms(m.audio) : "–"}</td><td>{ms(m.stt)}{m.sttServer && m.stt && m.stt - m.sttServer > 1500 ? <span className="muted small"> (Sarvam {ms(m.sttServer)})</span> : null}</td><td>{ms(m.llm)}</td><td>{ms(m.ttsFirst)}</td><td><b>{ms(m.total)}</b></td>
                       <td className="muted">{[m.lang, m.merged ? "joined a split sentence" : "", m.typed ? "typed" : ""].filter(Boolean).join(" · ")}</td>
                     </tr>
                   ))}

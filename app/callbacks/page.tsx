@@ -21,7 +21,9 @@ export default async function Callbacks() {
       <main className="staff-main">
         <h1>Callback scheduler</h1>
         <p className="muted">
-          Callbacks Riya booked on calls, only between 9 AM and 8 PM India time. At the booked time the customer gets a message with a link that reopens the
+          Callbacks Riya booked on calls, only at a time the customer agreed to. Riya (AI) calls between 10 AM and 9 PM India time, the default window for sales
+          calls under TRAI&apos;s TCCCPR 2018, or between 7 AM and 11 PM when the customer explicitly asks for and confirms a time outside it (marked below).
+          Specialists call Monday to Saturday, 10 AM to 7 PM. At the booked time the customer gets a message with a link that reopens the
           conversation with Riya, who already has their context. Reminders are sent automatically about every 5 minutes. In production, the same booking would
           place an outbound call from a registered number through Sarvam&apos;s voice agent platform.
         </p>
@@ -40,7 +42,7 @@ export default async function Callbacks() {
                     <td>{maskMobile(p?.mobile) || "–"}</td>
                     <td className="small">{c.topic}</td>
                     <td>{LANG_LABEL[c.language] ?? c.language}</td>
-                    <td>{c.specialist ? "Human specialist" : "Riya"}</td>
+                    <td>{c.specialist ? "Human specialist" : "Riya"}{c.outsideHoursConsent ? <><br /><span className="muted small">Outside 10 AM–9 PM, customer consented</span></> : null}</td>
                     <td><span className={`stage ${c.status === "completed" ? "st-converted" : overdue ? "st-callback" : ""}`}>{LABEL[c.status]}</span></td>
                     <td className="small">
                       {(c.status === "scheduled" || c.status === "reminder_sent") && (
