@@ -344,6 +344,81 @@ async function list<T>(kind: Kind, n = 200) {
   return mget<T>(ids.map((id) => `${kind}:${id}`));
 }
 
+// ---------- test-suite records kept apart ----------
+// Each test round creates about 66 customers and their calls. Staff pages list the 200 most recent
+// records, so test records used to push real customers off those pages. Test customers and their
+// calls now live in their own indexes (idx:cust-test, idx:call-test); the records themselves are
+// unchanged and still open directly by id from the Test suite page.
+async function zscore(set: string, member: string): Promise<number | null> {
+  if (storageMode === "redis") {
+    const v = await redis(["ZSCORE", set, member]);
+    return v === null || v === undefined ? null : Number(v);
+  }
+  return mem.z.get(set)?.get(member) ?? null;
+}
+
+async function zallWithScores(set: string): Promise<[string, number][]> {
+  if (storageMode === "redis") {
+    const flat = ((await redis(["ZRANGE", set, 0, -1, "WITHSCORES"])) as string[]) ?? [];
+    const out: [string, number][] = [];
+    for (let i = 0; i + 1 < flat.length; i += 2) out.push([flat[i], Number(flat[i + 1])]);
+    return out;
+  }
+  return [...(mem.z.get(set)?.entries() ?? [])];
+}
+
+async function moveMembers(from: string, to: string, pairs: [string, number][]) {
+  for (let i = 0; i < pairs.length; i += 200) {
+    const chunk = pairs.slice(i, i + 200);
+    if (!chunk.length) continue;
+    if (storageMode === "redis") {
+      await redis(["ZADD", to, ...chunk.flatMap(([m, sc]) => [sc, m])]);
+      await redis(["ZREM", from, ...chunk.map(([m]) => m)]);
+    } else for (const [m, sc] of chunk) { await zadd(to, sc, m); await zrem(from, m); }
+  }
+}
+
+/** Move a test customer and all its calls out of the staff lists. */
+async function moveCustomerToTest(c: Customer) {
+  const sc = (await zscore("idx:cust", c.id)) ?? Date.now();
+  await moveMembers("idx:cust", "idx:cust-test", [[c.id, sc]]);
+  const calls: [string, number][] = [];
+  for (const id of c.callIds ?? []) {
+    const s = await zscore("idx:call", id);
+    if (s !== null) calls.push([id, s]);
+  }
+  await moveMembers("idx:call", "idx:call-test", calls);
+}
+
+let splitDone: Promise<void> | null = null;
+/** One-time move of test records saved before the split. */
+function ensureTestSplit() {
+  splitDone ??= (async () => {
+    const flag = "fix-split-test-records-2026-12-13";
+    if (await getJSON<string>(`flag:${flag}`)) return;
+    const all = await zallWithScores("idx:cust");
+    const score = new Map(all);
+    const testCust: [string, number][] = [];
+    const callIds: string[] = [];
+    for (let i = 0; i < all.length; i += 100) {
+      const custs = await mget<Customer>(all.slice(i, i + 100).map(([id]) => `cust:${id}`));
+      for (const c of custs)
+        if (c.flags?.includes("test")) {
+          testCust.push([c.id, score.get(c.id) ?? Date.now()]);
+          callIds.push(...(c.callIds ?? []));
+        }
+    }
+    await moveMembers("idx:cust", "idx:cust-test", testCust);
+    const callScore = new Map(await zallWithScores("idx:call"));
+    await moveMembers("idx:call", "idx:call-test", callIds.filter((id) => callScore.has(id)).map((id) => [id, callScore.get(id)!]));
+    await setJSON(`flag:${flag}`, new Date().toISOString());
+  })().catch((e) => {
+    splitDone = null;
+    console.error("test split failed", e);
+  });
+  return splitDone;
+}
+
 // ---------- typed API ----------
 /** Count a request in a fixed time window; returns the count so far (for rate limits). */
 export async function hit(key: string, windowSec: number): Promise<number> {
@@ -360,15 +435,33 @@ export async function hit(key: string, windowSec: number): Promise<number> {
 
 export const db = {
   getCustomer: (id: string) => get<Customer>("cust", id),
-  saveCustomer: (c: Customer) => {
+  saveCustomer: async (c: Customer) => {
     c.updatedAt = new Date().toISOString();
+    if (c.flags?.includes("test")) {
+      await setJSON(`cust:${c.id}`, c);
+      await moveCustomerToTest(c);
+      return;
+    }
     return put("cust", c.id, c);
   },
-  listCustomers: async () => (await list<Customer & { mergedInto?: string }>("cust")).filter((c) => !c.mergedInto),
+  listCustomers: async () => {
+    await ensureTestSplit();
+    return (await list<Customer & { mergedInto?: string }>("cust")).filter((c) => !c.mergedInto);
+  },
 
   getCall: (id: string) => get<Call>("call", id),
-  saveCall: (c: Call) => put("call", c.id, c, Date.parse(c.startedAt)),
-  listCalls: () => list<Call>("call"),
+  saveCall: async (c: Call) => {
+    if ((await zscore("idx:cust-test", c.customerId)) !== null) {
+      await setJSON(`call:${c.id}`, c);
+      await zadd("idx:call-test", Date.parse(c.startedAt), c.id);
+      return;
+    }
+    return put("call", c.id, c, Date.parse(c.startedAt));
+  },
+  listCalls: async () => {
+    await ensureTestSplit();
+    return list<Call>("call");
+  },
 
   saveMessage: (m: Message) => put("msg", m.id, m, Date.parse(m.createdAt)),
   getMessage: (id: string) => get<Message>("msg", id),
