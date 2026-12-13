@@ -40,6 +40,15 @@ const SAFE_FALLBACK: Record<string, string> = {
   "gu-IN": "માફ કરશો, હું આ બીજી રીતે કહું. credit card વિશે હું આપની બીજી કઈ રીતે મદદ કરી શકું?",
 };
 
+// The identity question: asks for the city given last time, in the caller's language.
+const CITY_WORD = /\b(city|town)\b|शहर|शहरात|શહેર|ਸ਼ਹਿਰ|শহর/i;
+const VERIFY_Q: Record<string, (name: string) => string> = {
+  "en-IN": (n) => `Thank you${n ? `, ${n} ji` : ""}. For your security, which city did you give us last time?`,
+  "hi-IN": (n) => `धन्यवाद${n ? ` ${n} जी` : ""}। आपकी सुरक्षा के लिए, पिछली बार आपने हमें कौन सा शहर बताया था?`,
+  "mr-IN": (n) => `धन्यवाद${n ? ` ${n} जी` : ""}. तुमच्या सुरक्षेसाठी, मागच्या वेळी तुम्ही आम्हाला कोणते शहर सांगितले होते?`,
+  "gu-IN": (n) => `આભાર${n ? ` ${n} જી` : ""}. આપની સુરક્ષા માટે, ગયા વખતે આપે અમને કયું શહેર જણાવ્યું હતું?`,
+};
+
 // Another bank or its card.
 const COMPETITOR = /\b(hdfc|icici|sbi|axis|kotak|amex|american express|citi|citibank|indusind|yes bank|rbl|idfc|au bank|bob|bank of baroda|pnb|diners|regalia|millennia|onecard|slice)\b|एचडीएफसी|आईसीआईसीआई|एसबीआई/i;
 
@@ -318,6 +327,17 @@ export async function POST(req: NextRequest) {
     // A reply in English keeps the honorific in English letters ("Chetan ji", not "Chetan જી").
     if (!/[\u0900-\u097F\u0A80-\u0AFF]/.test(reply.replace(/\s(जी|જી)(?=[\s,.!?]|$)/g, ""))) reply = reply.replace(/\s(जी|જી)(?=[\s,.!?]|$)/g, " ji");
 
+    // 2c3. A returning caller who is not yet verified: the reply must be the verification question. Left to
+    // the model this slipped in three test rounds, so the question is fixed text when the model's reply isn't it.
+    const recordFirst = (call.identity?.recordName ?? "").split(" ")[0];
+    const confirmsRecord =
+      !/\b(no|not)\b|नहीं|नाही|ના|ਨਹੀਂ|না/i.test(clean) &&
+      ((recordFirst && clean.toLowerCase().includes(recordFirst.toLowerCase())) || /^\s*(yes|yeah|haan|han|हाँ|हां|जी|होय|હા|ਹਾਂ|হ্যাঁ)/i.test(clean));
+    if (reply && !ctx.ended && idStatus === "unverified" && confirmsRecord && !attempted.has("confirm_identity") && !CITY_WORD.test(reply)) {
+      call.toolLog.push("verify_question()");
+      const first = recordFirst;
+      reply = (VERIFY_Q[lang] ?? VERIFY_Q["en-IN"])(first);
+    }
     // 2d. Last code checks: mobile numbers masked, no "ji" without a name, no repeated name request.
     const polished = polishReply(reply, lang, { dropNameAsk: idStatus === "new" || idStatus === "verified" });
     if (polished !== reply) {
