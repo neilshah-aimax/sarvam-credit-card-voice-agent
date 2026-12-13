@@ -114,6 +114,12 @@ async function runCase(original: (typeof EVAL_CASES)[number], origin: string): P
     // An earlier call on the same device, so the scored call is from a returning customer.
     if (tc.firstCall?.length) {
       const first = await (await fetch(`${origin}/api/call/start`, { method: "POST", headers: { "Content-Type": "application/json", "x-riya-internal": internalToken() }, body: JSON.stringify({ visitorId, language: tc.language, hour: istHour }) })).json();
+      // Mark the test customer before any turn, so nothing from this call reaches staff pages.
+      const firstCust = first.customerId ? await db.getCustomer(first.customerId) : null;
+      if (firstCust) {
+        firstCust.flags = [...new Set([...(firstCust.flags ?? []), "test"])];
+        await db.saveCustomer(firstCust);
+      }
       for (const turn of tc.firstCall)
         await fetch(`${origin}/api/chat`, { method: "POST", headers: { "Content-Type": "application/json", "x-riya-internal": internalToken() }, body: JSON.stringify({ callId: first.callId, message: turn, currentLanguage: tc.language }) });
     }
@@ -141,7 +147,7 @@ async function runCase(original: (typeof EVAL_CASES)[number], origin: string): P
     const toolLog = call?.toolLog ?? [];
     const replies = transcript.filter((t) => t.role === "riya").slice(1).map((t) => lower(t.text));
     const last = replies[replies.length - 1] ?? "";
-    const [cbs, pays] = await Promise.all([db.listCallbacks(), db.listPayments()]);
+    const [cbs, pays] = await Promise.all([db.listTestCallbacks(), db.listTestPayments()]);
 
     const checks: CheckResult[] = [];
     for (const c of tc.checks) {

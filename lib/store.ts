@@ -332,6 +332,12 @@ export function newId(prefix: string) {
 
 async function put(kind: Kind, id: string, value: unknown, listScore = Date.now()) {
   await setJSON(`${kind}:${id}`, value);
+  // Records of a test-suite customer go to the test index, so staff pages never show them.
+  const owner = kind !== "cust" ? (value as { customerId?: string }).customerId : undefined;
+  if (owner && (await zscore("idx:cust-test", owner)) !== null) {
+    await zadd(`idx:${kind}-test`, listScore, id);
+    return;
+  }
   await zadd(`idx:${kind}`, listScore, id);
 }
 
@@ -390,6 +396,28 @@ async function moveCustomerToTest(c: Customer) {
   await moveMembers("idx:call", "idx:call-test", calls);
 }
 
+const OWNED: Kind[] = ["call", "cb", "msg", "app", "pay"];
+
+/** Move every record owned by a test customer into that kind's test index. */
+async function moveOwnedToTest(testIds: Set<string>) {
+  for (const kind of OWNED) {
+    const all = await zallWithScores(`idx:${kind}`);
+    const score = new Map(all);
+    const move: [string, number][] = [];
+    for (let i = 0; i < all.length; i += 100) {
+      const recs = await mget<{ id: string; customerId?: string }>(all.slice(i, i + 100).map(([id]) => `${kind}:${id}`));
+      for (const r of recs) if (r.customerId && testIds.has(r.customerId)) move.push([r.id, score.get(r.id) ?? Date.now()]);
+    }
+    await moveMembers(`idx:${kind}`, `idx:${kind}-test`, move);
+  }
+}
+
+/** Test-suite records of one kind (for grading on the Test suite). */
+async function listTest<T>(kind: Kind, n = 500) {
+  const ids = await zrevrange(`idx:${kind}-test`, n);
+  return mget<T>(ids.map((id) => `${kind}:${id}`));
+}
+
 let splitDone: Promise<void> | null = null;
 /** One-time move of test records saved before the split. */
 function ensureTestSplit() {
@@ -412,7 +440,15 @@ function ensureTestSplit() {
     const callScore = new Map(await zallWithScores("idx:call"));
     await moveMembers("idx:call", "idx:call-test", callIds.filter((id) => callScore.has(id)).map((id) => [id, callScore.get(id)!]));
     await setJSON(`flag:${flag}`, new Date().toISOString());
-  })().catch((e) => {
+  })()
+    .then(async () => {
+      const flag2 = "fix-split-test-records-all-kinds-2026-12-13";
+      if (await getJSON<string>(`flag:${flag2}`)) return;
+      const testIds = new Set((await zallWithScores("idx:cust-test")).map(([id]) => id));
+      await moveOwnedToTest(testIds);
+      await setJSON(`flag:${flag2}`, new Date().toISOString());
+    })
+    .catch((e) => {
     splitDone = null;
     console.error("test split failed", e);
   });
@@ -450,14 +486,7 @@ export const db = {
   },
 
   getCall: (id: string) => get<Call>("call", id),
-  saveCall: async (c: Call) => {
-    if ((await zscore("idx:cust-test", c.customerId)) !== null) {
-      await setJSON(`call:${c.id}`, c);
-      await zadd("idx:call-test", Date.parse(c.startedAt), c.id);
-      return;
-    }
-    return put("call", c.id, c, Date.parse(c.startedAt));
-  },
+  saveCall: (c: Call) => put("call", c.id, c, Date.parse(c.startedAt)),
   listCalls: async () => {
     await ensureTestSplit();
     return list<Call>("call");
@@ -465,15 +494,16 @@ export const db = {
 
   saveMessage: (m: Message) => put("msg", m.id, m, Date.parse(m.createdAt)),
   getMessage: (id: string) => get<Message>("msg", id),
-  listMessages: () => list<Message>("msg"),
+  listMessages: async () => (await ensureTestSplit(), list<Message>("msg")),
 
   getApplication: (id: string) => get<Application>("app", id),
   saveApplication: (a: Application) => put("app", a.id, a, Date.parse(a.createdAt)),
-  listApplications: () => list<Application>("app"),
+  listApplications: async () => (await ensureTestSplit(), list<Application>("app")),
 
   getPayment: (id: string) => get<Payment>("pay", id),
   savePayment: (p: Payment) => put("pay", p.id, p, Date.parse(p.createdAt)),
-  listPayments: () => list<Payment>("pay"),
+  listPayments: async () => (await ensureTestSplit(), list<Payment>("pay")),
+  listTestPayments: () => listTest<Payment>("pay"),
 
   getFlag: (key: string) => getJSON<string>(`flag:${key}`),
   setFlag: (key: string, v: string) => setJSON(`flag:${key}`, v),
@@ -487,7 +517,8 @@ export const db = {
 
   getCallback: (id: string) => get<Callback>("cb", id),
   saveCallback: (c: Callback) => put("cb", c.id, c, Date.parse(c.createdAt)),
-  listCallbacks: () => list<Callback>("cb"),
+  listCallbacks: async () => (await ensureTestSplit(), list<Callback>("cb")),
+  listTestCallbacks: () => listTest<Callback>("cb"),
 
   // identity lookups
   findCustomerByVisitor: async (visitorId: string) => {
