@@ -154,6 +154,8 @@ export async function POST(req: NextRequest) {
       call.toolLog.push(reply ? "empty_reply_recovered" : "fallback_spoken(empty_reply)");
     }
     if (!reply) reply = SAFE_FALLBACK[lang] ?? SAFE_FALLBACK["en-IN"];
+    // A reply in English keeps the honorific in English letters ("Chetan ji", not "Chetan જી").
+    if (!/[\u0900-\u097F\u0A80-\u0AFF]/.test(reply.replace(/\s(जी|જી)(?=[\s,.!?]|$)/g, ""))) reply = reply.replace(/\s(जी|જી)(?=[\s,.!?]|$)/g, " ji");
 
     // 3. Pre-speech guard: block and rewrite any reply that breaks a rule.
     const pitching = CARDS.some((c) => reply.includes(c.name) || reply.includes(c.name.replace("Aakash ", "")));

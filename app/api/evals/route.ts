@@ -46,6 +46,12 @@ export async function POST(req: NextRequest) {
   const visitorId = `EVAL-${tc.id}-${Date.now().toString(36)}`.slice(0, 64);
   const istHour = new Date(Date.now() + 330 * 60000).getUTCHours();
   try {
+    // An earlier call on the same device, so the scored call is from a returning customer.
+    if (tc.firstCall?.length) {
+      const first = await (await fetch(`${origin}/api/call/start`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ visitorId, language: tc.language, hour: istHour }) })).json();
+      for (const turn of tc.firstCall)
+        await fetch(`${origin}/api/chat`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ callId: first.callId, message: turn, currentLanguage: tc.language }) });
+    }
     const start = await (await fetch(`${origin}/api/call/start`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ visitorId, language: tc.language, hour: istHour }) })).json();
     if (!start.callId) throw new Error(start.error ?? "Could not start the call");
     transcript.push({ role: "riya", text: start.greeting });

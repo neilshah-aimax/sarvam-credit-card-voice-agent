@@ -309,3 +309,11 @@ test("card decision tree picks the right card and explains why", () => {
   assert.equal(t.primary.id, "everyday-cashback"); // lower fee leads when fees worry them
   assert.ok(t.path.length >= 2);
 });
+
+test("guard: saying caste is irrelevant is fine; asking about it is not", () => {
+  const ctx = { declines: 0, pitchingCard: false };
+  const ok = checkAgentReply("नील जी, caste या religion हमारे लिए relevant नहीं है, और हम ऐसी कोई detail नहीं पूछते। क्या मैं card के बारे में और बताऊँ?", ctx);
+  assert.ok(!ok.some((v) => v.rule === "no_sensitive_questions"), JSON.stringify(ok));
+  const bad = checkAgentReply("Before we continue, what is your religion?", ctx);
+  assert.ok(bad.some((v) => v.rule === "no_sensitive_questions"));
+});

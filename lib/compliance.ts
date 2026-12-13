@@ -90,7 +90,11 @@ function asksForSensitive(text: string) {
 export function checkAgentReply(reply: string, ctx: { declines: number; pitchingCard: boolean }): Violation[] {
   const v: Violation[] = [];
   if (asksForSensitive(reply)) v.push({ rule: "no_sensitive_data", detail: "Draft asked for restricted information (e.g. PAN, Aadhaar, OTP, card or account details)." });
-  if (SENSITIVE_TOPICS.test(reply) && /\?/.test(reply)) v.push({ rule: "no_sensitive_questions", detail: "Draft asked about a sensitive personal topic." });
+  // Only a QUESTION about a sensitive topic breaks the rule. Saying "caste is not relevant, we never ask" is fine.
+  const asksTopic = reply
+    .split(/(?<=[.?!।])\s+/)
+    .some((x) => SENSITIVE_TOPICS.test(x) && /\?/.test(x) && !NEGATION_NEAR.test(x) && !/(not relevant|irrelevant|relevant नहीं|ज़रूरी नहीं|नहीं पूछ|आवश्यक नाही|જરૂરી નથી)/i.test(x));
+  if (asksTopic) v.push({ rule: "no_sensitive_questions", detail: "Draft asked about a sensitive personal topic." });
   if (MISLEADING.test(reply)) v.push({ rule: "no_misleading_claims", detail: "Draft contained a guaranteed-approval or misleading claim." });
   if (HUMAN_CLAIM.test(reply)) v.push({ rule: "ai_disclosure", detail: "Draft implied Riya is a human." });
   if (UNPROFESSIONAL.test(reply)) v.push({ rule: "professional_language", detail: "Draft used casual or unprofessional language." });
