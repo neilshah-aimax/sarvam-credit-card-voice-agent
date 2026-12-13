@@ -55,7 +55,7 @@ export function LiveMonitor({ id }: { id: string }) {
   if (!d) return <main className="staff-main"><p className="muted">Loading…</p></main>;
   const { call, customer, state, metrics, application } = d;
   const live = !call.endedAt;
-  const voice = metrics.filter((m) => !m.typed);
+  const voice = metrics.filter((m) => !m.typed && (m.outcome ?? "played") === "played");
   const prevented = call.compliance.filter((e) => e.severity !== "info").length;
 
   return (
@@ -143,7 +143,7 @@ export function LiveMonitor({ id }: { id: string }) {
                   {metrics.slice(-12).map((m, i) => (
                     <tr key={i}>
                       <td>{t(m.at)}</td><td className="muted">{m.audio ? ms(m.audio) : "–"}</td><td>{ms(m.stt)}{m.sttServer && m.stt && m.stt - m.sttServer > 1500 ? <span className="muted small"> (Sarvam {ms(m.sttServer)})</span> : null}</td><td>{ms(m.llm)}</td><td>{ms(m.ttsFirst)}</td><td><b>{ms(m.total)}</b></td>
-                      <td className="muted">{[m.lang, m.merged ? "joined a split sentence" : "", m.typed ? "typed" : ""].filter(Boolean).join(" · ")}</td>
+                      <td className="muted">{[m.lang, m.outcome === "greeting" ? "greeting" : "", m.merged ? "joined a split sentence" : "", m.typed ? "typed" : ""].filter(Boolean).join(" · ")}{m.outcome === "voice_failed" ? <b className="bad"> · voice failed, shown as text</b> : m.outcome === "interrupted" ? <b className="warn"> · not spoken: interrupted</b> : null}</td>
                     </tr>
                   ))}
                 </tbody>

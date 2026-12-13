@@ -167,6 +167,7 @@ export default function Talk() {
   const curLangRef = useRef<string>("en-IN");
   const speechEndAtRef = useRef(0);
   const bargedRef = useRef(false);
+  const [hearing, setHearing] = useState(0); // utterances being transcribed
   const lastReplyRef = useRef("");
   const pendingRef = useRef<Pending | null>(null);
   const endingRef = useRef(false);
@@ -346,52 +347,100 @@ export default function Talk() {
     void sayFiller(kind);
   };
 
+  // Resolves with what happened: played, failed (voice error or blocked) or interrupted (a new turn began).
+  const REVEAL_MAX_MS = 3000;
   const playAudio = (a: HTMLAudioElement, myTurn: number, onStart: () => void) =>
-    new Promise<void>((resolve) => {
-      if (myTurn !== turnIdRef.current) return resolve();
-      const done = () => resolve();
-      a.addEventListener("playing", onStart, { once: true });
-      a.addEventListener("ended", done, { once: true });
-      a.addEventListener("error", done, { once: true });
-      a.addEventListener("pause", done, { once: true });
-      a.play().catch(done);
+    new Promise<"played" | "failed" | "interrupted">((resolve) => {
+      if (myTurn !== turnIdRef.current) return resolve("interrupted");
+      let started = false;
+      a.addEventListener("playing", () => { started = true; onStart(); }, { once: true });
+      a.addEventListener("ended", () => resolve("played"), { once: true });
+      a.addEventListener("error", () => resolve(started ? "played" : "failed"), { once: true });
+      a.addEventListener("pause", () => resolve(started ? (myTurn === turnIdRef.current ? "played" : "interrupted") : "interrupted"), { once: true });
+      a.play().catch(() => resolve("failed"));
     });
 
-  const speak = useCallback(async (reply: string, myTurn: number, timing?: { t0: number; stt?: number; sttServer?: number; audio?: number; llm?: number; merged?: boolean; typed?: boolean }) => {
-    const hint = curLangRef.current;
-    lastReplyRef.current = reply;
-    clearFillerTimer();
-    clearStillTimer();
-    stillAskedRef.current = false;
-    // Numbers, phone numbers, reference IDs and abbreviations are rewritten so the voice reads them correctly.
-    const chunks = splitForSpeech(toSpeech(reply, hint));
-    const requestedAt = Date.now();
-    const audios = chunks.map((chunk) => {
+  // The greeting's voice is requested while the call is still setting up; speak() picks it up.
+  const preparedRef = useRef<{ text: string; audios: HTMLAudioElement[]; at: number } | null>(null);
+  const prepareAudio = (reply: string, hint: string) => {
+    const audios = splitForSpeech(toSpeech(reply, hint)).map((chunk) => {
       const a = new Audio();
       a.preload = "auto";
       a.src = `/api/tts?lang=${encodeURIComponent(hint)}&text=${encodeURIComponent(chunk)}`;
       return a;
     });
+    preparedRef.current = { text: reply, audios, at: Date.now() };
+    return audios;
+  };
+
+  // Riya's words appear on screen when her voice starts (or after REVEAL_MAX_MS if the voice is slow, or
+  // straight away if it fails), so the text and the voice stay together.
+  const speak = useCallback(async (reply: string, myTurn: number, timing?: { t0: number; stt?: number; sttServer?: number; audio?: number; llm?: number; merged?: boolean; typed?: boolean }, reveal?: () => void) => {
+    const hint = curLangRef.current;
+    lastReplyRef.current = reply;
+    clearFillerTimer();
+    clearStillTimer();
+    stillAskedRef.current = false;
+    let shown = false;
+    // Only the current turn's reply is ever revealed: one superseded before it was heard (the customer
+    // spoke again, or carried on after a pause and the two parts were joined) never appears late.
+    const show = () => {
+      if (shown || myTurn !== turnIdRef.current) return;
+      shown = true;
+      reveal?.();
+    };
+    const revealTimer = setTimeout(show, REVEAL_MAX_MS);
+    // Numbers, phone numbers, reference IDs and abbreviations are rewritten so the voice reads them correctly.
+    const prepared = preparedRef.current?.text === reply && Date.now() - preparedRef.current.at < 60_000 ? preparedRef.current : null;
+    preparedRef.current = null;
+    const requestedAt = prepared?.at ?? Date.now();
+    let audios = prepared?.audios ?? prepareAudio(reply, hint);
+    preparedRef.current = null;
+    const finish = (outcome: "played" | "voice_failed" | "interrupted") => {
+      clearTimeout(revealTimer);
+      if (outcome !== "interrupted") show();
+      if (outcome !== "played") report({ ...(timing ?? {}), lang: hint, outcome, ttsFirst: undefined, total: undefined });
+    };
     // If a "one moment" line is playing, let it finish first (it is under two seconds).
     if (fillerRef.current) await fillerRef.current;
     replyStartedRef.current = true;
-    if (myTurn !== turnIdRef.current) return;
+    if (myTurn !== turnIdRef.current) return finish("interrupted");
     audiosRef.current = audios;
     let first = true;
-    for (const a of audios) {
-      if (myTurn !== turnIdRef.current) return;
-      await playAudio(a, myTurn, () => {
+    for (let i = 0; i < audios.length; i++) {
+      if (myTurn !== turnIdRef.current) return finish("interrupted");
+      const onStart = () => {
         setS("speaking");
         if (first) {
           first = false;
+          clearTimeout(revealTimer);
+          show();
           if (pendingRef.current?.turn === myTurn) pendingRef.current.heard = true;
-          if (timing) {
-            const now = Date.now();
-            report({ stt: timing.stt, sttServer: timing.sttServer, audio: timing.audio, llm: timing.llm, ttsFirst: now - requestedAt, total: now - timing.t0, lang: hint, merged: timing.merged, typed: timing.typed });
-          }
+          const now = Date.now();
+          report({ stt: timing?.stt, sttServer: timing?.sttServer, audio: timing?.audio, llm: timing?.llm, ttsFirst: now - requestedAt, total: timing ? now - timing.t0 : undefined, lang: hint, merged: timing?.merged, typed: timing?.typed, outcome: timing ? "played" : "greeting" });
         }
-      });
+      };
+      let result = await playAudio(audios[i], myTurn, onStart);
+      // A voice clip that failed to load (a Sarvam hiccup) gets one more try before giving up.
+      if (result === "failed" && myTurn === turnIdRef.current) {
+        const retry = new Audio(`${audios[i].src}&retry=1`);
+        audios = [...audios.slice(0, i), retry, ...audios.slice(i + 1)];
+        audiosRef.current = audios;
+        result = await playAudio(retry, myTurn, onStart);
+      }
+      if (result === "interrupted") return finish("interrupted");
+      if (result === "failed") {
+        if (first) {
+          setNotice("Riya's voice didn't come through for that reply, so it's shown on screen. You can carry on speaking.");
+          setTimeout(() => setNotice(null), 8000);
+          finish("voice_failed");
+          break;
+        }
+        continue; // a later sentence failed: the rest still plays
+      }
     }
+    clearTimeout(revealTimer);
+    show();
     if (myTurn === turnIdRef.current && statusRef.current !== "ended") {
       setS(vadRef.current ? "listening" : "idle");
       armStillTimer();
@@ -454,7 +503,8 @@ export default function Talk() {
         else setError(data.error ?? "Riya is unavailable right now. Please try again.");
         return;
       }
-      // Show the customer's words as stored (restricted numbers masked).
+      // Show the customer's words as stored (restricted numbers masked) now; Riya's words and links
+      // appear when her voice starts (see speak).
       setTurns((ts) => {
         const copy = [...ts];
         for (let i = copy.length - 1; i >= 0; i--)
@@ -462,9 +512,12 @@ export default function Talk() {
             copy[i] = { role: "user", content: data.userText ?? copy[i].content };
             break;
           }
-        return [...copy, { role: "assistant", content: data.reply }, ...linkTurns((data.events ?? []) as ToolEvent[])];
+        return copy;
       });
-      if (data.events?.length) addFollowUps(data.events);
+      const revealReply = () => {
+        setTurns((ts) => [...ts, { role: "assistant", content: data.reply }, ...linkTurns((data.events ?? []) as ToolEvent[])]);
+        if (data.events?.length) addFollowUps(data.events);
+      };
       if ((data.newCompliance as ComplianceEvent[] | undefined)?.some((e) => e.rule === "no_sensitive_data" && /Customer started sharing/.test(e.detail))) {
         setNotice("For your safety, we removed the number you shared from the record. Please never share PAN, Aadhaar, OTP, CVV or card numbers on a call.");
         setTimeout(() => setNotice(null), 12000);
@@ -480,7 +533,7 @@ export default function Talk() {
           return data.application;
         });
       }
-      await speak(data.reply, myTurn, { ...timing, llm });
+      await speak(data.reply, myTurn, { ...timing, llm }, revealReply);
       if (data.ended && myTurn === turnIdRef.current) await endCall();
     },
     [speak, endCall],
@@ -496,7 +549,8 @@ export default function Talk() {
       endingRef.current = false;
       setS("loading");
       try {
-        if (withMic) {
+        const setUpMic = async () => {
+          if (!withMic) return;
           const vadMod = await ensureVad();
           vadModRef.current = vadMod;
           const micVad = await vadMod.MicVAD.new({
@@ -527,23 +581,29 @@ export default function Talk() {
             },
           });
           vadRef.current = micVad;
-        }
-        const r = await fetch("/api/call/start", {
+        };
+        const micReady = setUpMic();
+        micReady.catch(() => {}); // handled where it is awaited below
+        // Start the call on the server while voice detection and the microphone get ready.
+        const started = fetch("/api/call/start", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ visitorId: visitorId(), language: prefLangRef.current, hour: new Date().getHours(), interestCard, callbackId: callbackIdRef.current ?? callbackId, answered: answeredRef.current }),
-        });
-        const d = await r.json();
-        if (!r.ok) throw new Error(d.error ?? "Could not start the call");
+        }).then(async (r) => ({ ok: r.ok, d: await r.json() }));
+        const { ok, d } = await started;
+        if (!ok) throw new Error(d.error ?? "Could not start the call");
+        // Ask for the greeting's voice now, so it is ready by the time the microphone is.
+        prepareAudio(d.greeting, prefLangRef.current);
+        await micReady;
         callIdRef.current = d.callId;
         if (withMic) preloadFillers(prefLangRef.current);
         if (d.returningName) setWho({ name: d.returningName });
-        setTurns([{ role: "assistant", content: d.greeting }]);
+        setTurns([]);
         setCallbackNote(null);
         curLangRef.current = prefLangRef.current;
         vadRef.current?.start();
         const myTurn = ++turnIdRef.current;
-        await speak(d.greeting, myTurn);
+        await speak(d.greeting, myTurn, undefined, () => setTurns((ts) => [{ role: "assistant", content: d.greeting }, ...ts]));
         return true;
       } catch (e) {
         setError((e as Error).name === "NotAllowedError" ? "Microphone permission was blocked. Allow it in your browser and try again, or type below." : (e as Error).message);
@@ -596,6 +656,7 @@ export default function Talk() {
           if (!replyStartedRef.current && statusRef.current !== "ended" && statusRef.current !== "speaking") void sayFiller("thinking");
         }, FILLER_AFTER_MS);
       }
+      if (!barged) setHearing((n) => n + 1);
       const form = new FormData();
       form.append("audio", new Blob([vadMod.utils.encodeWAV(audio)], { type: "audio/wav" }), "utterance.wav");
       const sttStart = Date.now();
@@ -605,6 +666,7 @@ export default function Talk() {
 
       chainRef.current = chainRef.current.then(async () => {
         const { ok, data, stt } = await sttResult;
+        if (!barged) setHearing((n) => Math.max(0, n - 1));
         if (statusRef.current === "ended") return;
         if (!ok) {
           if (barged) duck(false);
@@ -768,6 +830,12 @@ export default function Talk() {
                   {t.content}
                 </div>
               ),
+            )}
+            {hearing > 0 && (
+              <div className="bubble user pending" aria-live="polite">
+                <span className="who">You</span>
+                <span className="dots">…</span>
+              </div>
             )}
           </div>
 

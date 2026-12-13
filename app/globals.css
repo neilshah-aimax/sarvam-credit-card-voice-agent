@@ -395,3 +395,5 @@ b.good { color: #166534; } b.warn { color: #9a3412; } b.bad, p.bad { color: #991
 .roundlog h4 { margin: 0 0 4px; }
 tr.catrow td { background: #f3f6fa; padding-top: 10px; }
 .kpis b.small { font-size: 14px; }
+.bubble.pending .dots { letter-spacing: 2px; opacity: 0.6; animation: riyaDots 1.2s ease-in-out infinite; }
+@keyframes riyaDots { 0%, 100% { opacity: 0.3; } 50% { opacity: 0.9; } }

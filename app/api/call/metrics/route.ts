@@ -13,7 +13,7 @@ export async function POST(req: NextRequest) {
     const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 && v < 600000 ? Math.round(v) : undefined);
     const m = body.m;
     // Stored under its own key so it never races with the chat route writing the call record.
-    await db.addMetrics(call.id, { at: new Date().toISOString(), stt: num(m.stt), sttServer: num(m.sttServer), audio: num(m.audio), llm: num(m.llm), ttsFirst: num(m.ttsFirst), total: num(m.total), lang: String(m.lang ?? "").slice(0, 8), merged: !!m.merged, typed: !!m.typed });
+    await db.addMetrics(call.id, { at: new Date().toISOString(), stt: num(m.stt), sttServer: num(m.sttServer), audio: num(m.audio), llm: num(m.llm), ttsFirst: num(m.ttsFirst), total: num(m.total), lang: String(m.lang ?? "").slice(0, 8), merged: !!m.merged, typed: !!m.typed, outcome: (["played", "greeting", "voice_failed", "interrupted"] as const).find((o) => o === m.outcome) });
     return NextResponse.json({ ok: true });
   } catch {
     return NextResponse.json({ ok: false }, { status: 400 });

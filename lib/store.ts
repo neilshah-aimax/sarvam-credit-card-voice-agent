@@ -131,7 +131,7 @@ export type PlannedSms = {
   skipped?: string;
 };
 
-export type TurnMetrics = { at: string; stt?: number; sttServer?: number; audio?: number; llm?: number; ttsFirst?: number; total?: number; lang?: string; merged?: boolean; typed?: boolean };
+export type TurnMetrics = { at: string; stt?: number; sttServer?: number; audio?: number; llm?: number; ttsFirst?: number; total?: number; lang?: string; merged?: boolean; typed?: boolean; outcome?: "played" | "greeting" | "voice_failed" | "interrupted" };
 
 export type Customer = {
   id: string;
