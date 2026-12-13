@@ -17,7 +17,8 @@ export async function POST(req: NextRequest) {
   try {
     const body = (await req.json()) as { visitorId?: string; language?: string; hour?: number; interestCard?: string; callbackId?: string; answered?: boolean };
     const lang = (LANGS.has(body.language ?? "") ? body.language : "en-IN") as LangCode;
-    const hour = Number.isFinite(body.hour) ? Number(body.hour) : new Date().getHours();
+    // The browser sends its local hour; without it, use India time (the server runs in UTC).
+    const hour = Number.isFinite(body.hour) ? Number(body.hour) : Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", hour: "numeric", hour12: false }).format(new Date())) % 24;
 
     // Approximate city and IP from Vercel's edge headers. City is only a hint that Riya asks the customer to confirm.
     const rawCity = req.headers.get("x-vercel-ip-city");
