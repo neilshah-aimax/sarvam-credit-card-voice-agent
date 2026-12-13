@@ -166,4 +166,17 @@ export const ROUND_LOG: RoundLog[] = [
       { area: "Small fixes", change: "Marathi 'what's your name' forms recognised; the recording answer offers alternatives (email customer care, the FAQ page)", why: "A Marathi reply only asked for the name; the recording answer offered no alternative", cases: ["marathi-travel", "dont-record"] },
     ],
   },
+  {
+    round: 13,
+    suite: 3,
+    date: "13 Dec 2026",
+    summary: "Round 12 scored 98% (64 of 66); both misses fixed and re-run twice. Then fixes from Neil's manual call CALL-X8C6IHPL; the affected cases were re-run and pass. No further full round was run before submission.",
+    changes: [
+      { area: "Voice", change: "An audio clip that does not start within 6 s, or stops progressing for 5 s, is treated as failed: retried once, then skipped", why: "In Neil's call Riya's voice stopped twice mid-reply while the speaking animation kept going", cases: [] },
+      { area: "Memory within the call", change: "Income, employment, first-card status and spending are saved to the record as soon as Riya uses them, so the application form is pre-filled; she never re-asks or claims not to have them", why: "At the end of the call she asked again for salary and card history and said she didn't have them", cases: ["pin-code-asked"] },
+      { area: "Interruptions", change: "'Don't cut me off' or trailing off while dictating gets at most three words ('Sure, go ahead.'); an answer missing one piece ('Tomorrow at') gets a question for that piece", why: "While Neil gave an address, every fragment got a full apology that cut him off again", cases: ["half-sentence"] },
+      { area: "Identity", change: "A caller who confirms they are the person on record always gets the verification question (fixed text if the model skips it)", why: "Skipped in rounds 3, 4 and 12", cases: ["returning-no-city-reveal"] },
+      { area: "Test fix (stated openly)", change: "Each test run now uses fresh mobile numbers", why: "Numbers reused across runs made later runs 'returning customers', so Riya rightly asked for verification first; the test then failed for the wrong reason", cases: ["pin-code-asked"] },
+    ],
+  },
 ];
