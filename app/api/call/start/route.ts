@@ -1,6 +1,6 @@
 import { runMigrations } from "@/lib/migrations";
 import { NextRequest, NextResponse } from "next/server";
-import { callbackOpeningLine, openingLine, type LangCode } from "@/lib/greetings";
+import { callbackOpeningLine, openingLine, outboundOpeningLine, type LangCode } from "@/lib/greetings";
 import { dispatchDueCallbacks } from "@/lib/callbacks";
 import { db, newId, type Call, type Customer } from "@/lib/store";
 
@@ -12,7 +12,7 @@ const LANGS = new Set(["en-IN", "hi-IN", "mr-IN", "gu-IN"]);
 export async function POST(req: NextRequest) {
   await runMigrations().catch(() => {});
   try {
-    const body = (await req.json()) as { visitorId?: string; language?: string; hour?: number; interestCard?: string; callbackId?: string };
+    const body = (await req.json()) as { visitorId?: string; language?: string; hour?: number; interestCard?: string; callbackId?: string; answered?: boolean };
     const lang = (LANGS.has(body.language ?? "") ? body.language : "en-IN") as LangCode;
     const hour = Number.isFinite(body.hour) ? Number(body.hour) : new Date().getHours();
 
@@ -41,7 +41,9 @@ export async function POST(req: NextRequest) {
     // Mixing languages during the call doesn't change it; an explicit request does (set_preferred_language).
     customer.language = lang;
 
-    const greeting = usableCallback
+    const greeting = usableCallback && body.answered
+      ? outboundOpeningLine(lang, hour, customer.name)
+      : usableCallback
       ? callbackOpeningLine(lang, hour, customer.name, usableCallback.topic)
       : openingLine(lang, hour, returning ? customer.name : undefined);
     const call: Call = {
@@ -58,7 +60,11 @@ export async function POST(req: NextRequest) {
       callbackId: usableCallback?.id,
       // A callback link reached the customer's own phone, which counts as verification. A known
       // browser alone does not: someone else may be using the same device.
-      identity: usableCallback
+      // An answered outbound call: whoever picked up must still confirm who they are before Riya uses
+      // stored details. A callback link from their own SMS counts as verification.
+      identity: usableCallback && body.answered && customer.name
+        ? { matchedBy: "device", status: "unverified", recordName: customer.name, attempts: 0 }
+        : usableCallback
         ? { matchedBy: "callback", status: "verified", recordName: customer.name }
         : returning
           ? { matchedBy: "device", status: "unverified", recordName: customer.name, attempts: 0 }

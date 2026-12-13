@@ -24,25 +24,36 @@ export default function CardFacts({ params }: { params: { id: string } }) {
           <a href="/#cards">Credit cards</a>
           <a href="/help">Help and FAQs</a>
         </nav>
-        <a className="btn primary" href={`/talk?card=${c.id}`}>Ask Riya about this card</a>
+        <a className="btn primary" href={`/talk?card=${c.id}`}>Apply with Riya</a>
       </header>
       <main className="wrap keyfacts">
-        <div>
-          <h1>{c.name}</h1>
-          <p className="muted">{c.tagline} · {c.network}</p>
-        </div>
+        <section className="kf-hero">
+          <div>
+            <h1>{c.name}</h1>
+            <p className="muted">{c.tagline} · {c.network}</p>
+            <ul className="kf-top">{[...c.rewards, ...c.benefits].slice(0, 3).map((x) => <li key={x}>✓ {x}</li>)}</ul>
+            <p className="kf-fee">
+              {c.annualFee ? <>Annual fee <b>{inr(c.annualFee)} + GST</b>, waived when {c.feeWaiver.replace(/^Annual fee waived if /i, "")}</> : <b>Lifetime free</b>}
+            </p>
+            <div className="kf-ctas">
+              <a className="btn primary big" href={`/talk?card=${c.id}`}>🎙 Apply with Riya on a call</a>
+              <a className="btn big" href={`/talk?card=${c.id}`}>Ask a question first</a>
+            </div>
+            <p className="muted small">Takes about 3 minutes. Nothing to pay now: any joining fee is charged only if your card is approved.</p>
+          </div>
+        </section>
+        <section className="panel">
+          <h2>All rewards and benefits</h2>
+          <ul>{[...c.rewards, ...c.benefits].map((x) => <li key={x}>{x}</li>)}</ul>
+        </section>
         <section className="panel">
           <h2>Fees</h2>
           <div className="kv">
-            <span>Joining fee</span><b>{c.joiningFee ? `${inr(c.joiningFee)} + GST` : "Free"}</b>
+            <span>Joining fee</span><b>{c.joiningFee ? `${inr(c.joiningFee)} + GST, charged only if approved` : "Free"}</b>
             <span>Annual fee</span><b>{c.annualFee ? `${inr(c.annualFee)} + GST` : "Free"}</b>
             <span>Fee waiver</span><b>{c.feeWaiver}</b>
             <span>Interest</span><b>3.6% a month (43.2% a year), only on amounts not paid in full by the due date</b>
           </div>
-        </section>
-        <section className="panel">
-          <h2>Rewards and benefits</h2>
-          <ul>{[...c.rewards, ...c.benefits].map((x) => <li key={x}>{x}</li>)}</ul>
         </section>
         <section className="panel">
           <h2>Who can apply</h2>
@@ -56,12 +67,12 @@ export default function CardFacts({ params }: { params: { id: string } }) {
         <section className="panel">
           <h2>Other charges</h2>
           {charges.map((f) => (
-            <p key={f!.id}><b>{f!.q}</b><br />{f!.a}</p>
+            <details key={f!.id} className="kf-q"><summary>{f!.q}</summary><p>{f!.a}</p></details>
           ))}
           <p className="muted small">18% GST applies to all fees and charges. The full Most Important Terms and Conditions are shown before you submit an application.</p>
         </section>
         <p>
-          <a className="btn primary" href={`/talk?card=${c.id}`}>Talk to Riya about this card</a>{" "}
+          <a className="btn primary" href={`/talk?card=${c.id}`}>🎙 Apply with Riya on a call</a>{" "}
           <span className="muted small">or call {CONTACT.phone} ({CONTACT.hours})</span>
         </p>
       </main>

@@ -42,7 +42,7 @@ export const RIYA_HOURS = { start: 10 * 60, end: 21 * 60 }; // minutes after mid
 export const RIYA_CONSENT_HOURS = { start: 7 * 60, end: 23 * 60 };
 export const SPECIALIST_HOURS = { start: 10 * 60, end: 19 * 60, days: [1, 2, 3, 4, 5, 6] };
 
-function indiaParts(d: Date) {
+export function indiaParts(d: Date) {
   const ist = new Date(d.getTime() + 330 * 60000);
   return { minutes: ist.getUTCHours() * 60 + ist.getUTCMinutes(), day: ist.getUTCDay() };
 }
@@ -115,6 +115,15 @@ export function checkCallbackSlot(when: Date, rule: SlotRule = {}, now = new Dat
     error:
       "Even with the customer's consent, Aakash Bank does not place calls between 11 PM and 7 AM (its quiet-hours policy; TRAI's default window for sales calls is 10 AM to 9 PM). Say this in one sentence, offer these slots and let the customer choose. Do not book anything until they agree to one exact time.",
   };
+}
+
+/** Can Riya place a call right now? Default window, or the customer's consented time (within 30 minutes of it). */
+export function canCallNow(now = new Date(), cb?: Pick<Callback, "dueAt" | "outsideHoursConsent"> | null): { ok: boolean; reason: string } {
+  const { minutes } = indiaParts(now);
+  if (minutes >= RIYA_HOURS.start && minutes < RIYA_HOURS.end) return { ok: true, reason: "Within 10 AM to 9 PM (TRAI default window for sales calls)" };
+  if (cb?.outsideHoursConsent && Math.abs(now.getTime() - Date.parse(cb.dueAt)) <= 30 * 60000 && minutes >= RIYA_CONSENT_HOURS.start && minutes <= RIYA_CONSENT_HOURS.end)
+    return { ok: true, reason: "Outside 10 AM to 9 PM, at the time the customer asked for and confirmed" };
+  return { ok: false, reason: "Outside 10 AM to 9 PM India time, and the customer has not consented to a call now. Book a time instead." };
 }
 
 /** Backwards-compatible check used by older callers: null when fine, otherwise the reason. */

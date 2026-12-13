@@ -1,6 +1,10 @@
 import { db, STAGES, type TurnMetrics } from "@/lib/store";
 import { RULES } from "@/lib/compliance";
 import { StaffNav, Score, fmtDate, LANG_LABEL } from "@/components/StaffNav";
+import { applyFilter, qs, readFilter } from "@/lib/filters";
+import { FUNNEL, SIDE, funnelIndex, sideStatus, stepsDone } from "@/lib/funnel";
+import { Filters } from "@/components/Filters";
+import { FunnelChart } from "@/components/FunnelChart";
 
 export const dynamic = "force-dynamic";
 
@@ -12,13 +16,19 @@ const pct = (xs: number[], p: number) => {
 const ms = (v?: number) => (v === undefined ? "–" : v >= 1000 ? `${(v / 1000).toFixed(1)} s` : `${v} ms`);
 const avg = (xs: number[]) => (xs.length ? Math.round(xs.reduce((a, b) => a + b, 0) / xs.length) : undefined);
 
-export default async function Analytics() {
-  const [calls, customers, apps] = await Promise.all([db.listCalls(), db.listCustomers(), db.listApplications()]);
+export default async function Analytics({ searchParams }: { searchParams: Record<string, string | undefined> }) {
+  const [allCalls, everyone, apps, pays, cbs] = await Promise.all([db.listCalls(), db.listCustomers(), db.listApplications(), db.listPayments(), db.listCallbacks()]);
+  const f = readFilter(searchParams);
+  const customers = applyFilter(everyone, f, { apps, cbs });
+  const ids = new Set(customers.map((c) => c.id));
+  const calls = allCalls.filter((c) => ids.has(c.customerId));
+  const done = new Map(customers.map((c) => [c.id, stepsDone(c, apps, pays)]));
+  const idx = new Map(customers.map((c) => [c.id, funnelIndex(c, apps, pays)]));
   const analysed = calls.filter((c) => c.analytics);
   const recent = calls.slice(0, 40);
   const metrics: TurnMetrics[] = (await Promise.all(recent.map((c) => db.getMetrics(c.id)))).flat().filter((m) => !m.typed);
   const col = (k: keyof TurnMetrics) => metrics.map((m) => m[k] as number).filter((v) => typeof v === "number" && v > 0);
-  const submitted = apps.filter((a) => a.status === "submitted");
+  const submitted = apps.filter((a) => a.status === "submitted" && ids.has(a.customerId));
   const byLang = Object.entries(calls.reduce<Record<string, number>>((acc, c) => ({ ...acc, [c.language]: (acc[c.language] ?? 0) + 1 }), {}));
   const byRule = RULES.map((r) => ({ r, n: calls.reduce((s, c) => s + c.compliance.filter((e) => e.rule === r.id && e.severity !== "info").length, 0) })).filter((x) => x.n > 0);
   const reached = (stage: string) => customers.filter((c) => c.stage === stage).length;
@@ -28,6 +38,7 @@ export default async function Analytics() {
       <StaffNav active="analytics" />
       <main className="staff-main">
         <h1>Analytics</h1>
+        <Filters action="/analytics" f={f} count={customers.length} total={everyone.length} />
         <div className="kpis">
           <div><span>Calls</span><b>{calls.length}</b></div>
           <div><span>Avg customer sentiment</span><b>{avg(analysed.map((c) => c.analytics!.sentiment)) ?? "–"}</b></div>
@@ -36,6 +47,17 @@ export default async function Analytics() {
           <div><span>Submitted on the call</span><b>{submitted.filter((a) => a.submittedVia === "call").length}</b></div>
           <div><span>Call to application rate</span><b>{calls.length ? `${Math.round((submitted.length / calls.length) * 100)}%` : "–"}</b></div>
         </div>
+
+        <section className="panel">
+          <h3>Acquisition funnel</h3>
+          <p className="muted small">For the customers matching the filters. Click a stage to open those customers in the CRM.</p>
+          <FunnelChart
+            reached={FUNNEL.map((_, i) => customers.filter((c) => done.get(c.id)!.has(i)).length)}
+            here={FUNNEL.map((_, i) => customers.filter((c) => idx.get(c.id) === i).length)}
+            side={Object.fromEntries(SIDE.map((x) => [x.key, customers.filter((c) => sideStatus(c, apps, pays).includes(x.key)).length]))}
+            href={(k) => `/crm${qs(f, { step: k })}`}
+          />
+        </section>
 
         <section className="panel">
           <h3>Response time (last {recent.length} calls, voice turns only)</h3>

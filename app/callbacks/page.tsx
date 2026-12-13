@@ -1,6 +1,6 @@
 import { headers } from "next/headers";
 import { db } from "@/lib/store";
-import { dispatchDueCallbacks, formatIndia } from "@/lib/callbacks";
+import { canCallNow, dispatchDueCallbacks, formatIndia } from "@/lib/callbacks";
 import { StaffNav, LANG_LABEL, maskMobile } from "@/components/StaffNav";
 import { AutoRefresh } from "@/components/AutoRefresh";
 
@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 
 const LABEL = { scheduled: "Scheduled", reminder_sent: "Reminder sent", completed: "Customer came back", cancelled: "Cancelled" } as const;
 
-export default async function Callbacks() {
+export default async function Callbacks({ searchParams }: { searchParams: { msg?: string } }) {
   const h = headers();
   await dispatchDueCallbacks(`${h.get("x-forwarded-proto") ?? "https"}://${h.get("host")}`).catch(() => []);
   const [cbs, customers] = await Promise.all([db.listCallbacks(), db.listCustomers()]);
@@ -27,6 +27,8 @@ export default async function Callbacks() {
           conversation with Riya, who already has their context. Reminders are sent automatically about every 5 minutes. In production, the same booking would
           place an outbound call from a registered number through Sarvam&apos;s voice agent platform.
         </p>
+        {searchParams.msg && <p className="filterbar">{searchParams.msg}</p>}
+        <p className="muted small">At the booked time, the customer&apos;s open Aakash Bank page rings by itself (if calling is allowed then). Use Call now to ring them straight away.</p>
         <section className="panel">
           <table className="crm">
             <thead><tr><th>Due (India time)</th><th>Customer</th><th>Mobile</th><th>About</th><th>Language</th><th>With</th><th>Status</th><th></th></tr></thead>
@@ -45,6 +47,13 @@ export default async function Callbacks() {
                     <td>{c.specialist ? "Human specialist" : "Riya"}{c.outsideHoursConsent ? <><br /><span className="muted small">Outside 10 AM–9 PM, customer consented</span></> : null}</td>
                     <td><span className={`stage ${c.status === "completed" ? "st-converted" : overdue ? "st-callback" : ""}`}>{LABEL[c.status]}</span></td>
                     <td className="small">
+                      {(c.status === "scheduled" || c.status === "reminder_sent") && (
+                        <form method="post" action="/api/callnow" style={{ marginBottom: 6 }}>
+                          <input type="hidden" name="customerId" value={c.customerId} />
+                          <input type="hidden" name="back" value="/callbacks" />
+                          <button className="btn primary" disabled={!canCallNow(new Date(), c).ok} title={canCallNow(new Date(), c).reason}>📞 Call now</button>
+                        </form>
+                      )}
                       {(c.status === "scheduled" || c.status === "reminder_sent") && (
                         <form method="post" action={`/api/callbacks/${c.id}`} style={{ display: "flex", gap: 6 }}>
                           <button className="btn" name="action" value="remind">Send reminder now</button>

@@ -11,6 +11,7 @@ import { CONTACT } from "@/lib/greetings";
 import { languageOfText } from "@/lib/lang";
 import { splitForSpeech } from "@/lib/text";
 import { toSpeech } from "@/lib/speech";
+import { ALL_FILLER_TEXT, FILLER_AFTER_MS, QUIET_RMS, STILL_THERE_MS, fillerLines, rms, type FillerKind } from "@/lib/fillers";
 import type { ToolEvent } from "@/lib/tools";
 import type { Application, ComplianceEvent } from "@/lib/store";
 
@@ -84,6 +85,30 @@ function visitorId() {
   }
 }
 
+/** A soft two-note chime when the customer stops speaking, so they know Riya heard them. */
+let earconCtx: AudioContext | null = null;
+function earcon() {
+  try {
+    earconCtx ??= new AudioContext();
+    const ctx = earconCtx;
+    [660, 880].forEach((f, i) => {
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.frequency.value = f;
+      o.type = "sine";
+      const t = ctx.currentTime + i * 0.09;
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(0.05, t + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.12);
+      o.connect(g).connect(ctx.destination);
+      o.start(t);
+      o.stop(t + 0.13);
+    });
+  } catch {
+    /* audio not available */
+  }
+}
+
 /** Share of the words in `heard` that also appear in what Riya just said: high means the mic picked up her own voice. */
 function echoScore(heard: string, said: string) {
   const words = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").split(/\s+/).filter((w) => w.length > 1);
@@ -94,7 +119,7 @@ function echoScore(heard: string, said: string) {
 }
 
 const STATUS_TEXT: Record<Status, string> = {
-  idle: "Choose a language, then tap to start",
+  idle: "Ready when you are",
   loading: "Connecting…",
   listening: "Listening… speak any time",
   thinking: "One moment…",
@@ -145,6 +170,18 @@ export default function Talk() {
   const pendingRef = useRef<Pending | null>(null);
   const endingRef = useRef(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  // Keeping the line alive: short spoken fillers instead of silence.
+  const clipCacheRef = useRef<Map<string, string>>(new Map());
+  const fillerRef = useRef<Promise<void> | null>(null);
+  const fillerAudioRef = useRef<HTMLAudioElement | null>(null);
+  const fillerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const stillTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const stillAskedRef = useRef(false);
+  const replyStartedRef = useRef(true);
+  const callbackIdRef = useRef<string | undefined>(undefined);
+  const answeredRef = useRef(false);
+  const startCallRef = useRef<((withMic: boolean) => Promise<boolean>) | null>(null);
+  const lastRepeatAtRef = useRef(0);
 
   const setS = (s: Status) => {
     statusRef.current = s;
@@ -177,6 +214,8 @@ export default function Talk() {
     const cb = q.get("callback");
     if (cb && /^CB-[A-Z0-9]+$/.test(cb)) {
       setCallbackId(cb);
+      callbackIdRef.current = cb;
+      answeredRef.current = q.get("answer") === "1";
       fetch(`/api/callbacks/${cb}`)
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => {
@@ -188,6 +227,8 @@ export default function Talk() {
             prefLangRef.current = cl;
             curLangRef.current = cl;
           }
+          // Answered an incoming call: connect straight away.
+          if (answeredRef.current && statusRef.current === "idle") void startCallRef.current?.(true);
         })
         .catch(() => {});
     }
@@ -228,6 +269,82 @@ export default function Talk() {
     for (const a of audiosRef.current) a.volume = on ? 0.2 : 1;
   };
 
+  const fillerLang = () => {
+    const l = curLangRef.current;
+    return ["en-IN", "hi-IN", "mr-IN", "gu-IN"].includes(l) ? l : prefLangRef.current;
+  };
+  /** Fetch (once) and cache a spoken clip, so fillers play instantly. */
+  const clip = async (lang: string, line: string) => {
+    const key = `${lang}|${line}`;
+    const hit = clipCacheRef.current.get(key);
+    if (hit) return hit;
+    const r = await fetch(`/api/tts?lang=${encodeURIComponent(lang)}&text=${encodeURIComponent(line)}`);
+    if (!r.ok) throw new Error("tts");
+    const url = URL.createObjectURL(await r.blob());
+    clipCacheRef.current.set(key, url);
+    return url;
+  };
+  const preloadFillers = (lang: string) => {
+    const l = fillerLines(lang);
+    for (const line of [...l.thinking, ...l.repeat, ...l.quiet, ...l.still, ...l.trouble]) void clip(lang, line).catch(() => {});
+  };
+  /** Say a filler line. Only uses a cached clip for "thinking", so it is never late. */
+  const sayFiller = (kind: FillerKind) => {
+    const lang = fillerLang();
+    const lines = fillerLines(lang)[kind];
+    const line = lines[Math.floor(Math.random() * lines.length)];
+    const cached = clipCacheRef.current.get(`${lang}|${line}`);
+    if (kind === "thinking" && !cached) return null;
+    const p = (async () => {
+      try {
+        const a = new Audio(cached ?? (await clip(lang, line)));
+        fillerAudioRef.current = a;
+        await new Promise<void>((resolve) => {
+          a.addEventListener("ended", () => resolve(), { once: true });
+          a.addEventListener("error", () => resolve(), { once: true });
+          a.addEventListener("pause", () => resolve(), { once: true });
+          a.play().catch(() => resolve());
+        });
+      } catch {
+        /* no audio: stay silent */
+      }
+    })();
+    fillerRef.current = p;
+    void p.finally(() => {
+      if (fillerRef.current === p) fillerRef.current = null;
+    });
+    return p;
+  };
+  const clearFillerTimer = () => {
+    if (fillerTimerRef.current) clearTimeout(fillerTimerRef.current);
+    fillerTimerRef.current = null;
+  };
+  const clearStillTimer = () => {
+    if (stillTimerRef.current) clearTimeout(stillTimerRef.current);
+    stillTimerRef.current = null;
+  };
+  /** After Riya finishes and the line goes quiet, check in once. */
+  const armStillTimer = () => {
+    clearStillTimer();
+    if (!vadRef.current || stillAskedRef.current) return;
+    stillTimerRef.current = setTimeout(() => {
+      if (statusRef.current !== "listening" || mutedRef.current || stillAskedRef.current) return;
+      stillAskedRef.current = true;
+      setNotice("Riya is waiting for you. Speak any time, or type below.");
+      setTimeout(() => setNotice(null), 8000);
+      void sayFiller("still");
+    }, STILL_THERE_MS);
+  };
+  /** Ask the customer to repeat (at most once every 8 seconds). */
+  const askToRepeat = (kind: "repeat" | "quiet" | "trouble") => {
+    if (Date.now() - lastRepeatAtRef.current < 8000) return;
+    lastRepeatAtRef.current = Date.now();
+    clearFillerTimer();
+    setNotice(kind === "quiet" ? "Riya couldn't hear you clearly. Please speak a little closer to the microphone." : "Riya didn't catch that. Please say it again.");
+    setTimeout(() => setNotice(null), 6000);
+    void sayFiller(kind);
+  };
+
   const playAudio = (a: HTMLAudioElement, myTurn: number, onStart: () => void) =>
     new Promise<void>((resolve) => {
       if (myTurn !== turnIdRef.current) return resolve();
@@ -242,6 +359,9 @@ export default function Talk() {
   const speak = useCallback(async (reply: string, myTurn: number, timing?: { t0: number; stt?: number; sttServer?: number; audio?: number; llm?: number; merged?: boolean; typed?: boolean }) => {
     const hint = curLangRef.current;
     lastReplyRef.current = reply;
+    clearFillerTimer();
+    clearStillTimer();
+    stillAskedRef.current = false;
     // Numbers, phone numbers, reference IDs and abbreviations are rewritten so the voice reads them correctly.
     const chunks = splitForSpeech(toSpeech(reply, hint));
     const requestedAt = Date.now();
@@ -251,6 +371,10 @@ export default function Talk() {
       a.src = `/api/tts?lang=${encodeURIComponent(hint)}&text=${encodeURIComponent(chunk)}`;
       return a;
     });
+    // If a "one moment" line is playing, let it finish first (it is under two seconds).
+    if (fillerRef.current) await fillerRef.current;
+    replyStartedRef.current = true;
+    if (myTurn !== turnIdRef.current) return;
     audiosRef.current = audios;
     let first = true;
     for (const a of audios) {
@@ -267,7 +391,11 @@ export default function Talk() {
         }
       });
     }
-    if (myTurn === turnIdRef.current && statusRef.current !== "ended") setS(vadRef.current ? "listening" : "idle");
+    if (myTurn === turnIdRef.current && statusRef.current !== "ended") {
+      setS(vadRef.current ? "listening" : "idle");
+      armStillTimer();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const verifyKyc = useCallback(async (id: string) => {
@@ -282,6 +410,9 @@ export default function Talk() {
     setTextMode(false);
     turnIdRef.current++;
     stopAudio();
+    clearFillerTimer();
+    clearStillTimer();
+    fillerAudioRef.current?.pause();
     vadRef.current?.pause();
     vadRef.current?.destroy();
     vadRef.current = null;
@@ -316,8 +447,10 @@ export default function Talk() {
       const llm = Date.now() - sentAt;
       if (myTurn !== turnIdRef.current) return;
       if (!r.ok) {
-        setError(data.error ?? "Riya is unavailable right now. Please try again.");
+        replyStartedRef.current = true;
         setS(vadRef.current ? "listening" : "idle");
+        if (vadRef.current) askToRepeat("trouble");
+        else setError(data.error ?? "Riya is unavailable right now. Please try again.");
         return;
       }
       // Show the customer's words as stored (restricted numbers masked).
@@ -380,6 +513,8 @@ export default function Talk() {
               navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } }),
             onSpeechRealStart: () => {
               if (mutedRef.current) return;
+              clearStillTimer();
+              fillerAudioRef.current?.pause();
               // Lower Riya's voice straight away; stop it only once we know this was the customer
               // speaking and not the speakers echoing her.
               bargedRef.current = statusRef.current === "speaking";
@@ -395,11 +530,12 @@ export default function Talk() {
         const r = await fetch("/api/call/start", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ visitorId: visitorId(), language: prefLangRef.current, hour: new Date().getHours(), interestCard, callbackId }),
+          body: JSON.stringify({ visitorId: visitorId(), language: prefLangRef.current, hour: new Date().getHours(), interestCard, callbackId: callbackIdRef.current ?? callbackId, answered: answeredRef.current }),
         });
         const d = await r.json();
         if (!r.ok) throw new Error(d.error ?? "Could not start the call");
         callIdRef.current = d.callId;
+        if (withMic) preloadFillers(prefLangRef.current);
         if (d.returningName) setWho({ name: d.returningName });
         setTurns([{ role: "assistant", content: d.greeting }]);
         setCallbackNote(null);
@@ -416,6 +552,24 @@ export default function Talk() {
     },
     [interestCard, callbackId, speak],
   );
+  startCallRef.current = startCall;
+
+  // Mark the page as "on a call" so the incoming-call alert stays quiet, and answer a ring on this page.
+  useEffect(() => {
+    (window as unknown as { __riyaLive?: boolean }).__riyaLive = !["idle", "ended", "error"].includes(status);
+  }, [status]);
+  useEffect(() => {
+    const onAnswer = (e: Event) => {
+      const id = (e as CustomEvent<{ callbackId: string }>).detail?.callbackId;
+      if (!id || !["idle", "ended", "error"].includes(statusRef.current)) return;
+      callbackIdRef.current = id;
+      answeredRef.current = true;
+      setCallbackId(id);
+      void startCallRef.current?.(true);
+    };
+    window.addEventListener("riya-answer", onAnswer);
+    return () => window.removeEventListener("riya-answer", onAnswer);
+  }, []);
 
   // Transcription starts as soon as each utterance ends, but results are handled strictly in the
   // order they were spoken, so a sentence split by a pause is never lost or reordered.
@@ -431,6 +585,16 @@ export default function Talk() {
         return;
       }
       const t0 = speechEndAtRef.current || Date.now();
+      const loudness = rms(audio);
+      // Let the customer know they were heard, and if the reply is slow, say "one moment" instead of silence.
+      if (!barged && statusRef.current === "listening") {
+        earcon();
+        replyStartedRef.current = false;
+        clearFillerTimer();
+        fillerTimerRef.current = setTimeout(() => {
+          if (!replyStartedRef.current && statusRef.current !== "ended" && statusRef.current !== "speaking") void sayFiller("thinking");
+        }, FILLER_AFTER_MS);
+      }
       const form = new FormData();
       form.append("audio", new Blob([vadMod.utils.encodeWAV(audio)], { type: "audio/wav" }), "utterance.wav");
       const sttStart = Date.now();
@@ -443,13 +607,22 @@ export default function Talk() {
         if (statusRef.current === "ended") return;
         if (!ok) {
           if (barged) duck(false);
-          setError(data.error ?? "Speech-to-text failed");
+          replyStartedRef.current = true;
+          if (!barged) askToRepeat("trouble");
           return;
         }
         const transcript = String(data.transcript ?? "").trim();
-        // Ignore silence, noise, and the microphone picking up Riya's own voice.
-        if (!transcript || (barged && echoScore(transcript, lastReplyRef.current) >= 0.6)) {
+        // The microphone picked up Riya's own voice (or one of her short fillers): ignore it.
+        if (transcript && ((barged && echoScore(transcript, lastReplyRef.current) >= 0.6) || echoScore(transcript, ALL_FILLER_TEXT) >= 0.6)) {
           if (barged) duck(false);
+          return;
+        }
+        // Sound but no words: too quiet or unclear. Ask once to repeat rather than staying silent.
+        if (!transcript) {
+          if (barged) duck(false);
+          replyStartedRef.current = true;
+          if (!barged && audio.length > 16000 * 0.6) askToRepeat(loudness < QUIET_RMS ? "quiet" : "repeat");
+          else armStillTimer();
           return;
         }
         // If the previous thing the customer said has not been answered aloud yet and they carried
@@ -524,17 +697,21 @@ export default function Talk() {
       <header className="top">
         <a className="back" href="/">← Aakash Bank home</a>
         <div className="brand">Aakash Bank <span className="pill">Demo · fictional bank</span></div>
-        <h1>Talk to Riya, our AI credit card assistant</h1>
-        <p className="sub">
-          Riya is an AI assistant, not a human. Calls are recorded and transcribed for quality and compliance. Speak in English, Hindi, Marathi or Gujarati,
-          or mix them. You can ask for a human specialist at any time.
-        </p>
+        <h1>Find the right credit card in 2 minutes</h1>
+        <p className="sub">Tell Riya how you spend. She&apos;ll suggest a card that fits, explain every fee upfront, and can apply with you right on this call.</p>
+        <ul className="trust">
+          <li>🤖 Riya is an AI assistant, not a human</li>
+          <li>🔒 Never asks for PAN, Aadhaar, OTP or CVV</li>
+          <li>🎙 Calls are recorded for quality</li>
+          <li>👤 Ask for a person any time</li>
+        </ul>
         {cardName && <div className="interest">You came from: <b>{cardName}</b></div>}
         {callbackNote && <div className="interest">{callbackNote}</div>}
       </header>
 
       <section className="grid">
         <div className="panel call">
+          {!live && <div className="speakin muted small">Speak in</div>}
           <div className="langs" role="radiogroup" aria-label="Call language">
             {LANGUAGES.map((l) => (
               <button key={l.code} role="radio" aria-checked={lang === l.code} className={`lang ${lang === l.code ? "on" : ""}`} onClick={() => chooseLang(l.code)} disabled={live} title={l.english}>
@@ -542,7 +719,7 @@ export default function Talk() {
               </button>
             ))}
           </div>
-          <p className="muted small center">{live ? "Riya follows your language if you switch or mix during the call." : "Riya starts in this language and adapts if you switch."}</p>
+          <p className="muted small center">{live ? "Mix languages freely: Riya follows you." : "Mix languages freely: Riya follows you."}</p>
 
           <button className={`orb ${status}`} onClick={live ? endCall : () => startCall(true)} aria-label={live ? "End conversation" : "Start conversation"}>
             <span className="orb-core" />
@@ -557,14 +734,23 @@ export default function Talk() {
                 <button className="btn danger" onClick={endCall}>End call</button>
               </>
             ) : (
-              <button className="btn primary" onClick={() => startCall(true)}>{status === "ended" ? "Start a new call" : "Start conversation"}</button>
+              <div className="startbox">
+                <button className="btn primary big" onClick={() => startCall(true)}>🎙 {status === "ended" ? "Start a new call" : "Start talking"}</button>
+                <button className="link small" onClick={() => document.querySelector<HTMLInputElement>(".typebox input")?.focus()}>or type instead</button>
+              </div>
             )}
           </div>
           {error && <div className="error">{error}</div>}
           {notice && <div className="flash">🔒 {notice}</div>}
 
           <div className="transcript" ref={scrollRef}>
-            {turns.length === 0 && <p className="muted">The conversation will appear here.</p>}
+            {turns.length === 0 && (
+              <ol className="howto">
+                <li><b>Tell Riya how you spend</b><span>Shopping, travel, fuel, bills: in your own words and language.</span></li>
+                <li><b>Get one card that fits</b><span>With its benefits, fees and fee waiver explained upfront.</span></li>
+                <li><b>Apply on the call</b><span>Riya fills a short form with you. Nothing to pay now.</span></li>
+              </ol>
+            )}
             {turns.map((t, i) =>
               t.role === "link" ? (
                 <a key={i} className="linkcard" href={t.url} target="_blank" rel="noopener">
@@ -594,13 +780,22 @@ export default function Talk() {
               void sendText(t);
             }}
           >
-            <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Or type a message…" />
+            <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Prefer typing? Type your message…" />
             <button className="btn" type="submit">Send</button>
           </form>
 
           {ended && (
             <div className="panel summary">
               <h3>Thank you for calling Aakash Bank</h3>
+              {(() => {
+                const primary = liveApp && !liveApp.kycVerified && liveApp.status === "submitted"
+                  ? { href: `/apply/${liveApp.id}`, text: "Complete your identity check (1 minute)" }
+                  : followUps.find((f) => f.link && (f.key.startsWith("app-") || f.key.startsWith("pay-")));
+                if (!primary) return null;
+                const href = "href" in primary ? primary.href : primary.link!;
+                const label = "text" in primary ? primary.text : primary.key.startsWith("pay-") ? "Fund your deposit securely" : "Finish your application";
+                return <a className="btn primary big nextcta" href={href} target="_blank">{label} →</a>;
+              })()}
               {followUps.length ? <p>Here is what happens next:</p> : <p>We hope Riya was helpful. You can call again any time.</p>}
               {followUps.length > 0 && (
                 <ul className="plain">
@@ -669,11 +864,9 @@ export default function Talk() {
             </div>
           )}
 
-          <div className="panel">
-            <h3>Sent to you</h3>
-            {followUps.length === 0 ? (
-              <p className="muted small">Application links, payment links and callback confirmations Riya sends you will appear here.</p>
-            ) : (
+          {followUps.length > 0 && (
+            <div className="panel">
+              <h3>Sent to you</h3>
               <ul className="activity">
                 {followUps.map((f) => (
                   <li key={f.key}>
@@ -681,27 +874,23 @@ export default function Talk() {
                   </li>
                 ))}
               </ul>
-            )}
-          </div>
+            </div>
+          )}
 
-          <div className="panel">
-            <h3>Try saying</h3>
-            <ul className="suggest">
-              {SUGGESTIONS.map((s) => (
-                <li key={s}><button className="link" onClick={() => void sendText(s)}>{s}</button></li>
-              ))}
-            </ul>
-          </div>
+          {!liveApp && (
+            <div className="panel">
+              <h3>{turns.length ? "You could say" : "Not sure what to say? Try"}</h3>
+              <ul className="suggest">
+                {(turns.length > 2 ? ["I'd like to apply now on this call.", "What are the fees?", "Can you call me back later?"] : SUGGESTIONS.slice(0, 4)).map((x) => (
+                  <li key={x}><button className="link" onClick={() => void sendText(x)}>{x}</button></li>
+                ))}
+              </ul>
+            </div>
+          )}
 
-          <div className="panel">
-            <h3>Good to know</h3>
-            <ul className="plain small">
-              <li>Riya will never ask for your PAN, Aadhaar, OTP, CVV, PIN or card number.</li>
-              <li>Say &quot;I&apos;d like to speak to a person&quot; any time to arrange a specialist callback.</li>
-              <li>Answers come from our <a href="/help">credit card FAQs</a>.</li>
-              <li>Customer care: {CONTACT.phone} ({CONTACT.hours}) · {CONTACT.email}</li>
-            </ul>
-          </div>
+          <p className="muted small">
+            Questions? <a href="/help">Credit card FAQs</a> · {CONTACT.phone} ({CONTACT.hours})
+          </p>
           <p className="muted small">Demo only: Aakash Bank and its cards are fictional. Please don&apos;t share real personal details.</p>
         </aside>
       </section>

@@ -80,7 +80,9 @@ export async function POST(req: NextRequest) {
 
     const liveApp = call.applicationId ? await db.getApplication(call.applicationId) : null;
     const cb = call.callbackId ? await db.getCallback(call.callbackId) : null;
-    const cbContext = cb ? `This call is the callback the customer booked about "${cb.topic}". Pick up from their earlier calls (see IDENTITY); do not repeat questions already answered unless confirming.` : undefined;
+    const cbContext = cb
+      ? `${cb.requested === "Staff: call now" ? `This is an outbound follow-up call from the bank about "${cb.topic}".` : `This call is the callback the customer booked about "${cb.topic}".`} First make sure you are speaking with the right person (see IDENTITY), then explain why you are calling in one sentence and ask if now is a good time. Pick up from their earlier calls; do not repeat questions already answered unless confirming. If now is not a good time, offer to book another time.`
+      : undefined;
     const idStatus = call.identity?.status ?? "new";
     const idBlock = await identityContext(call, customer);
 
