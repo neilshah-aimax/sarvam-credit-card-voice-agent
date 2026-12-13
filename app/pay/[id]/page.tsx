@@ -46,6 +46,9 @@ export default function Pay({ params }: { params: { id: string } }) {
               <div className="panel lead">
                 <h3>Payment successful (simulated)</h3>
                 <p>Thank you. A receipt has been sent by SMS. Reference {pay.id}.</p>
+                {pay.applicationId && (
+                  <a className="btn primary big" href={`/apply/${pay.applicationId}`}>Next: finish your application →</a>
+                )}
               </div>
             ) : (
               <>

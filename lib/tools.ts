@@ -633,7 +633,8 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
       return JSON.stringify({ ok: false, error: "A payment link can be sent only after the application is submitted. Offer to complete the application first (live on this call or by link)." });
     const amount = 10000;
     const purpose = `Fixed deposit for ${card.name}`;
-    const pay: Payment = { id: newId("PAY"), customerId: customer.id, amount, purpose, card: card.name, applicationId: call.applicationId, status: "pending", createdAt: new Date().toISOString() };
+    const forApp = myApps.filter((a) => a.card === card.name).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
+    const pay: Payment = { id: newId("PAY"), customerId: customer.id, amount, purpose, card: card.name, applicationId: forApp?.id ?? call.applicationId, status: "pending", createdAt: new Date().toISOString() };
     const sent = await deliver(ctx, { kind: "payment", template: "payment_link", vars: { amount: `Rs ${amount.toLocaleString("en-IN")}`, purpose }, link: `${ctx.baseUrl}/pay/${pay.id}`, ref: { type: "pay", id: pay.id }, channel: args.channel as string | undefined });
     addJourney(pay, "link_sent", sent.channel === "chat" ? "in chat" : `by ${sent.channel} and in chat`);
     await db.savePayment(pay);
