@@ -11,10 +11,18 @@ export function CardTree() {
       <p className="muted small">Riya follows this same path on a call. Final approval always depends on the bank&apos;s checks.</p>
       <ol className="tree-steps">
         <li>
+          <div className="q">How old are you?</div>
+          <div className="branches">
+            <div className="br"><span className="ans">Under 18</span><small>Not yet eligible for a credit card</small></div>
+            <div className="br"><span className="ans">18 to 20</span><span className="card-pill">{short(SECURED.name)}</span><small>Other cards start at 21</small></div>
+            <div className="br"><span className="ans">21 or older</span><small>Go to step 2</small></div>
+          </div>
+        </li>
+        <li>
           <div className="q">Do you have a credit history (a card or loan before)?</div>
           <div className="branches">
             <div className="br"><span className="ans">No, this is my first card</span><span className="card-pill">{short(SECURED.name)}</span><small>Against a fixed deposit of {inr(10000)} or more; builds your score</small></div>
-            <div className="br"><span className="ans">Yes</span><small>Go to step 2</small></div>
+            <div className="br"><span className="ans">Yes</span><small>Go to step 3</small></div>
           </div>
         </li>
         <li>
@@ -28,13 +36,14 @@ export function CardTree() {
           </div>
         </li>
         <li>
-          <div className="q">Where do you spend the most? (among the cards you qualify for)</div>
+          <div className="q">What is your main need? Each card has one job; your first need picks the card.</div>
           <div className="branches">
-            <div className="br"><span className="ans">Travel, flights, lounges</span><span className="card-pill">{short(TRAVEL.name)}</span><small>{short(PREMIUM.name)} if you qualify and spend big</small></div>
+            <div className="br"><span className="ans">Travel, flights, lounges</span><span className="card-pill">{short(PREMIUM.name)}</span><small>if you qualify for it; otherwise {short(TRAVEL.name)}</small></div>
             <div className="br"><span className="ans">Fuel and commuting</span><span className="card-pill">{short(FUEL.name)}</span></div>
             <div className="br"><span className="ans">Dining, high spend, premium perks</span><span className="card-pill">{short(PREMIUM.name)}</span></div>
             <div className="br"><span className="ans">Online shopping, groceries, food delivery, bills</span><span className="card-pill">{short(CASHBACK.name)}</span></div>
           </div>
+          <p className="small muted">If you don&apos;t yet qualify for the card your need calls for, Riya says so and tells you what it needs, rather than offering another card as if it did the same job.</p>
         </li>
         <li>
           <div className="q">Are fees your main concern?</div>

@@ -82,3 +82,11 @@ export function gurmukhiToDevanagari(text: string) {
     return String.fromCharCode(c - 0x100);
   });
 }
+
+// The customer is signing off: short, no question, a goodbye or thanks in any of the languages callers use.
+const GOODBYE_WORDS = /\b(bye|goodbye|good night|that'?s all|nothing else|see you|take care)\b|^\s*(ok(ay)?,? )?thank(s| you)( so much)?[.! ]*$|धन्यवाद|शुक्रिया|अलविदा|रब राखा|फिर मिलते|बस इतना|बस,? (धन्यवाद|ठीक)|ਰੱਬ ਰਾਖਾ|ਮਿਹਰਬਾਨੀ|ਫਿਰ ਮਿਲਾਂਗੇ|आभार|बरं,? (धन्यवाद|ठीक)|આભાર|આવજો|ধন্যবাদ|আসি|ভালো থাকবেন|টাটা/i;
+export function isGoodbye(text: string) {
+  const t = text.trim();
+  return t.length <= 90 && !/[?？]/.test(t) && GOODBYE_WORDS.test(t) && !/(apply|link|send|भेज|card के लिए|but|लेकिन|পাঠান|আবেদন)/i.test(t);
+}
+

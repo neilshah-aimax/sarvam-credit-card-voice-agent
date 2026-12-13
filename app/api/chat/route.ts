@@ -18,7 +18,7 @@ import {
 import { db } from "@/lib/store";
 import { search } from "@/lib/retrieval";
 import { namesCallbackTime, nowInIndia } from "@/lib/callbacks";
-import { onlyAsksName, polishReply } from "@/lib/text";
+import { isGoodbye, onlyAsksName, polishReply } from "@/lib/text";
 import { internalToken } from "@/lib/ratelimit";
 import { identityContext } from "@/lib/identity";
 import { CONTACT } from "@/lib/greetings";
@@ -143,6 +143,9 @@ export async function POST(req: NextRequest) {
         : liveApp && liveApp.status === "submitted"
           ? `\nApplication ${liveApp.id} is already submitted on this call. Do not resubmit; next is DigiLocker verification. Nothing is paid now; the joining fee is charged only if approved, on the first statement (only the secured card's deposit has a payment link).`
           : "") +
+      (isGoodbye(clean)
+        ? `\n\nTHIS TURN: the customer is ending the call. In one or two short sentences thank them, give the customer care number ${CONTACT.phone}, and call end_call. Do not ask anything, offer anything or send anything.`
+        : "") +
       (OTHER_SCRIPT.test(clean)
         ? `\n\nTHIS TURN: the customer is speaking ${/[\u0A00-\u0A7F]/.test(clean) ? "Punjabi" : "a language you don't speak"}. Reply in ${/[\u0A00-\u0A7F]/.test(clean) ? "Hindi, written only in Devanagari" : "simple Hindi or English"}; never write their script. If they ask you to speak their language, say kindly that you speak Hindi, English, Marathi and Gujarati, and carry on in Hindi unless they choose another of these. Do not switch to English on your own.`
         : "") +

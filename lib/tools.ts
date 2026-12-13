@@ -147,7 +147,8 @@ export const TOOL_SPECS = [
         properties: {
           spend_categories: { type: "array", items: { type: "string" } },
           monthly_income_inr: { type: "number", description: "The customer's INCOME a month: salary, or ITR a year divided by 12 for self-employed. Never what they spend (fuel, shopping, bills). Use the midpoint of a range" },
-          employment: { type: "string", enum: ["salaried", "self-employed", "student", "other", "unknown"] },
+          employment: { type: "string", enum: ["salaried", "self-employed", "student", "other", "unknown"], description: "Infer it from what they said: runs a shop or business = self-employed; a job or salary = salaried. Don't ask if they already told you" },
+          age: { type: "number", description: "Only if they said their age" },
           has_credit_history: { type: "boolean", description: "False ONLY if they said they never had a loan or credit card" },
           travels_often: { type: "boolean" },
           fee_sensitive: { type: "boolean", description: "True if the customer worries about fees" },
@@ -314,44 +315,48 @@ type RecommendArgs = {
   has_credit_history?: boolean;
   travels_often?: boolean;
   fee_sensitive?: boolean;
+  age?: number;
 };
 
 export function recommendCards(args: RecommendArgs) {
   // Follows the card decision tree (lib/cardTree.ts), the same one shown on the FAQ page.
-  const profile = { ...args, has_credit_history: args.has_credit_history };
+  const profile = { ...args };
   const tree = walkTree(profile);
-  const income = args.monthly_income_inr;
-  const selfEmployed = args.employment === "self-employed";
   const noHistory = args.has_credit_history === false || args.employment === "student";
-  const eligible = (c: Card) => qualifies(c, profile);
-  const notEligible = CARDS.filter((c) => !eligible(c)).map((c) => ({
+  const notEligible = CARDS.filter((c) => !qualifies(c, profile)).map((c) => ({
     name: c.name,
-    reason: noHistory
-      ? "Needs a credit history; customer has none"
-      : income === undefined
-        ? "Income range not known yet"
-        : selfEmployed
-          ? `Needs ITR income of Rs ${c.minAnnualIncomeSelfEmployed.toLocaleString("en-IN")}+ a year`
-          : `Needs net income of Rs ${c.minMonthlyIncomeSalaried.toLocaleString("en-IN")}+ a month`,
+    reason:
+      args.age !== undefined && args.age < 21 && c.minCreditScore !== null
+        ? "Applicants must be 21 or older for this card"
+        : noHistory
+          ? "Needs a credit history; customer has none"
+          : args.monthly_income_inr === undefined
+            ? "Income range not known yet"
+            : args.employment === "self-employed"
+              ? `Needs ITR income of Rs ${c.minAnnualIncomeSelfEmployed.toLocaleString("en-IN")}+ a year`
+              : `Needs net income of Rs ${c.minMonthlyIncomeSalaried.toLocaleString("en-IN")}+ a month`,
   }));
   const ranked = [tree.primary, tree.alternative]
     .filter((c): c is Card => !!c)
     .map((c) => ({
       name: c.name,
-      why_it_fits: c.tagline,
+      job: c.tagline,
       fees: feeWords(c),
-      top_rewards: c.rewards.slice(0, 2),
-      top_benefits: c.benefits.slice(0, 2),
+      rewards: c.rewards,
+      benefits: c.benefits,
       eligibility:
         c.minCreditScore === null
-          ? "No credit history needed; needs a fixed deposit of Rs 10,000 or more"
-          : `Salaried Rs ${c.minMonthlyIncomeSalaried.toLocaleString("en-IN")}+ a month or self-employed ITR Rs ${c.minAnnualIncomeSelfEmployed.toLocaleString("en-IN")}+ a year; credit score about ${c.minCreditScore}+`,
+          ? "No credit history needed; needs a fixed deposit of Rs 10,000 or more; age 18+"
+          : `Age 21+; salaried Rs ${c.minMonthlyIncomeSalaried.toLocaleString("en-IN")}+ a month or self-employed ITR Rs ${c.minAnnualIncomeSelfEmployed.toLocaleString("en-IN")}+ a year; credit score about ${c.minCreditScore}+`,
     }));
+  if (!ranked.length)
+    return { recommendations: [], decision_path: tree.path, not_eligible: notEligible, next: tree.ask, note: "No card yet. Do what 'next' says. Never guess a card." };
   return {
     recommendations: ranked,
     decision_path: tree.path,
+    needs_not_covered: tree.notCovered,
     not_eligible: notEligible,
-    note: "Lead with the first card, explaining why in plain words from decision_path; mention the second as an option. Always state the fees. Never pitch a not_eligible card. Never promise approval.",
+    note: "Lead with the first card and say why in plain words from decision_path; mention the second as an option. State the fees. Describe ONLY the rewards and benefits listed for each card; never claim a card helps with a need it isn't built for. For each needs_not_covered item, say plainly that this card doesn't cover it and what the right card needs. Never pitch a not_eligible card. Never promise approval.",
   };
 }
 

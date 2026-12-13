@@ -237,7 +237,7 @@ test("funnel and reminders follow what actually happened", async () => {
   let p = (await pendingItems(now)).find((x) => x.id === "APP-FUN")!;
   assert.equal(p.kind, "app_unopened");
   // Due now, or held until 9 AM if it is night in India.
-  assert.ok(p.nextDueAt! <= now || p.nextDueAt! - now < 9.5 * 3600_000);
+  assert.ok(p.nextDueAt! <= now || p.nextDueAt! - now < 14.5 * 3600_000); // at most from 7 PM to 9 AM the next day
   assert.ok([9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19].includes(Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", hour: "2-digit", hour12: false }).format(new Date(Math.max(p.nextDueAt!, now)))) ) || p.nextDueAt! <= now);
   const r = await sendReminder(p, "https://bank.example", true);
   assert.equal(r.sent, true);
@@ -294,21 +294,33 @@ test("credit decision: rules, reasons, counter-offer with consent, activation", 
   assert.equal((await db.getCustomer(cust.id))!.stage, "converted");
 });
 
-test("card decision tree picks the right card and explains why", () => {
-  const name = (p: Parameters<typeof walkTree>[0]) => walkTree(p).primary.id;
+test("card decision tree: one answer per profile, one card per need, no stretching", () => {
+  const name = (p: Parameters<typeof walkTree>[0]) => walkTree(p).primary?.id;
   assert.equal(name({ has_credit_history: false }), "starter-secured");
   assert.equal(name({ employment: "student" }), "starter-secured");
-  assert.equal(name({ spend_categories: ["travel"] }), "starter-secured"); // income not shared
+  assert.equal(name({ spend_categories: ["travel"] }), undefined); // income not known: ask, don't guess
+  assert.match(walkTree({ spend_categories: ["travel"] }).ask ?? "", /income/i);
+  assert.equal(name({ age: 17, monthly_income_inr: 50000 }), undefined); // under 18: no card
+  assert.equal(name({ age: 19, monthly_income_inr: 50000 }), "starter-secured"); // 18 to 20: secured only
   assert.equal(name({ spend_categories: ["travel"], monthly_income_inr: 100000, travels_often: true }), "travel-plus");
   assert.equal(name({ spend_categories: ["travel"], monthly_income_inr: 300000, travels_often: true }), "premium-signature");
-  assert.equal(name({ spend_categories: ["travel"], monthly_income_inr: 50000 }), "everyday-cashback");
   assert.equal(name({ spend_categories: ["fuel"], monthly_income_inr: 22000 }), "fuel-saver");
   assert.equal(name({ spend_categories: ["online shopping", "food delivery"], monthly_income_inr: 60000 }), "everyday-cashback");
   assert.equal(name({ spend_categories: ["groceries"], monthly_income_inr: 15000 }), "starter-secured");
   assert.equal(name({ spend_categories: ["online shopping"], monthly_income_inr: 50000, employment: "self-employed" }), "everyday-cashback"); // 6 lakh ITR >= 4 lakh
-  const t = walkTree({ spend_categories: ["travel"], monthly_income_inr: 100000, travels_often: true, fee_sensitive: true });
-  assert.equal(t.primary.id, "everyday-cashback"); // lower fee leads when fees worry them
-  assert.ok(t.path.length >= 2);
+  // "card" must not read as "car" (fuel)
+  assert.equal(name({ spend_categories: ["credit card bills"], monthly_income_inr: 60000 }), "everyday-cashback");
+  // Travel they can't get: reported, not stretched; the everyday card stands in
+  const t = walkTree({ spend_categories: ["travel"], monthly_income_inr: 50000 });
+  assert.equal(t.primary?.id, "everyday-cashback");
+  assert.equal(t.notCovered[0].need, "travel");
+  // The Delhi trader: ITR 9 lakh, diesel and Canada trips -> Fuel Saver; travel not covered (needs ITR 12 lakh)
+  const g = walkTree({ spend_categories: ["fuel", "travel"], monthly_income_inr: 75000, employment: "self-employed", travels_often: true });
+  assert.equal(g.primary?.id, "fuel-saver");
+  assert.match(g.notCovered[0].requires, /12,00,000/);
+  // Two needs, two cards; fees worry them -> cheaper one leads
+  const two = walkTree({ spend_categories: ["fuel", "online shopping"], monthly_income_inr: 60000, fee_sensitive: true });
+  assert.deepEqual([two.primary?.id, two.alternative?.id].sort(), ["everyday-cashback", "fuel-saver"]);
 });
 
 test("guard: saying caste is irrelevant is fine; asking about it is not", () => {
@@ -507,4 +519,10 @@ test("Saying 'I can't guarantee approval' is not a guaranteed-approval claim", a
   assert.ok(!rule("I can't guarantee approval; it depends on the bank's checks.").includes("no_misleading_claims"));
   assert.ok(rule("Don't worry, guaranteed approval for you!").includes("no_misleading_claims"));
   assert.ok(rule("आपको card की पूरी गारंटी है।").includes("no_misleading_claims"));
+});
+
+test("Goodbye detection: signing off, not a question", async () => {
+  const { isGoodbye } = await import("../lib/text.ts");
+  for (const t of ["ਚਲੋ ਜੀ, ਬਹੁਤ ਮਿਹਰਬਾਨੀ, ਰੱਬ ਰਾਖਾ।", "Okay thank you.", "ঠিক আছে, ধন্যবাদ।", "बस, धन्यवाद।", "Bye!"]) assert.ok(isGoodbye(t), t);
+  for (const t of ["Thank you, and how do I apply?", "Thanks, please send me the link.", "धन्यवाद, लेकिन fees कितनी है?"]) assert.ok(!isGoodbye(t), t);
 });
