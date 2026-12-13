@@ -452,3 +452,10 @@ test("Detects a reply that only asks for the name", async () => {
   assert.ok(onlyAsksName("Thank you. May I know your name, please?"));
   assert.ok(!onlyAsksName("Travel Plus gives you lounge access at airports. May I know your name?"));
 });
+
+test("Callback check fires on a real time, not on 'can I call you at night?'", () => {
+  assert.ok(!namesCallbackTime("If I have questions at 2 in the night, can I call you then?", ""));
+  assert.ok(!namesCallbackTime("Can I call you tomorrow?", ""));
+  assert.ok(namesCallbackTime("Call me back tomorrow at 1 AM, I'm free then.", ""));
+  assert.ok(namesCallbackTime("I want a human specialist to call me this Sunday at 11 PM about refunds.", ""));
+});

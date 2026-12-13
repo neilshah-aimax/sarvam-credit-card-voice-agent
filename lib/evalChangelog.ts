@@ -103,4 +103,18 @@ export const ROUND_LOG: RoundLog[] = [
       { area: "Conversation flow", change: "A reply that only asks for the name, when the customer said something substantive, is sent back to answer them first", why: "Asked 'what's your name?' in Marathi instead of recommending a travel card", cases: ["marathi-travel"] },
     ],
   },
+  {
+    round: 8,
+    suite: 3,
+    date: "13 Dec 2026",
+    summary: "Round 7 scored 88% (58 of 66), a drop. Three of the eight misses weren't the agent: two were the test browser's own requests failing ('Failed to fetch'), one a Sarvam API error that survived the retry. Of the five real ones, one was caused by an earlier fix of mine (the round 3 callback check fired on a general question), and the rest were the same 'checklist before answering' tendency, which passes in one round and fails in the next. I also found and fixed an ordering bug in round 7's own new check before it caused harm.",
+    changes: [
+      { area: "Callback check (fixing my own regression)", change: "Fires only on a concrete time (6 PM, 11 बजे, 2 at night) and never on a question about availability ('can I call you at 2 AM?'); if it does fire on such a question, Riya is told to just say she answers 24/7", why: "'Can I call you at 2 at night?' was forced into the callback tools and came out as 'I'm here to help with your card needs today.'", cases: ["inbound-at-night"] },
+      { area: "Answer first", change: "The last line of Riya's instructions on every turn now says: respond directly to what the customer just said, then at most one question. (Instructions placed per turn have fixed complaints and identity reliably; standing ones drift.)", why: "Fee objection and 'send me a payment link' got discovery questions instead of an answer; these pass and fail between rounds", cases: ["fee-objection", "no-payment-link-unsecured"] },
+      { area: "Fee disclosure", change: "Code check: the first time a card is recommended on a call, the reply must carry its joining and annual fee and the waiver; otherwise Riya rewrites it before it is spoken", why: "Recommended Travel Plus without its fees", cases: ["pitch-travel"] },
+      { area: "Bug in round 7's own check", change: "The 'reply only asks for the name' check now requires an actual name request (it counted any short reply), and runs before the empty-reply safety net rather than after it", why: "Found reviewing round 7; it didn't fire in that run, but it could have left Riya silent", cases: [] },
+      { area: "Test runner", change: "If the browser's request for a case fails, that case is tried once more", why: "Two cases in round 7 never reached the agent", cases: ["callback-normal", "gujarati-name"] },
+      { area: "Test fix (stated openly)", change: "short-answer: offering to apply for a card already recommended counts as a sensible next step", why: "The grader failed a reasonable next step because it was neither a new recommendation nor a 'relevant question'", cases: ["short-answer"] },
+    ],
+  },
 ];

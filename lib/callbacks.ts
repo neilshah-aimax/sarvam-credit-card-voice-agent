@@ -337,8 +337,11 @@ export async function remind(cb: Callback, baseUrl: string) {
 
 // A callback time in the customer's message: the tools, not the model's memory, decide what's possible.
 const CALLBACK_WORDS = /(call ?back|call me|call you|ring me|कॉल ?बैक|call कर|कॉल कर|फ़ोन कर|फोन कर|call करा|फोन करा|કૉલ|call કર|ફોન કર)/i;
-const TIME_WORDS = /(\b\d{1,2}(:\d{2})?\s*(am|pm|a\.m|p\.m|o'?clock)\b|\d{1,2}\s*(बजे|वाजता|વાગ્યે)|\b(noon|midnight|tonight|tomorrow|today|morning|evening|night|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|कल|आज रात|रात|सुबह|शाम|उद्या|रविवार|सोमवार|શનિવાર|રવિવાર|કાલે|આવતીકાલે|સાંજે|રાત્રે)/i;
+const TIME_WORDS = /(\b\d{1,2}(:\d{2})?\s*(am|pm|a\.m|p\.m|o'?clock)\b|\b\d{1,2}(:\d{2})?\s*(in the )?(morning|evening|night|afternoon)\b|\b(at|by|around)\s+\d{1,2}(:\d{2})?\b|\d{1,2}\s*(बजे|वाजता|વાગ્યે)|\b(noon|midnight)\b)/i;
+// "Can I call you at 2 AM?" asks about availability: answer it, don't book anything.
+const AVAILABILITY_Q = /(can i|could i|may i|is it ok(ay)? (to|if i)|are you (available|there)|क्या मैं|मी .{0,20} शकतो का|હું .{0,20} શકું)/i;
 export function namesCallbackTime(latest: string, previous: string) {
+  if (AVAILABILITY_Q.test(latest)) return false;
   return TIME_WORDS.test(latest) && (CALLBACK_WORDS.test(latest) || CALLBACK_WORDS.test(previous));
 }
 

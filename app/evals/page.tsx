@@ -56,7 +56,9 @@ export default function Evals() {
     await Promise.all(
       [0, 1].map(async () => {
         while (queue.length) {
-          const r = await runOne(queue.shift()!).catch(() => null);
+          const id = queue.shift()!;
+          // If the browser's own request fails (network blip, laptop asleep), try that case once more.
+          const r = (await runOne(id).catch(() => null)) ?? (await runOne(id).catch(() => null));
           if (r) out.push(r);
           setDone((n) => n + 1);
         }

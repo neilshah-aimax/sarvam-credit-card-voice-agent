@@ -149,7 +149,8 @@ export async function POST(req: NextRequest) {
         ? `\n${customer.name ? `Customer: ${customer.name}. ` : ""}${customer.city ? `City: ${customer.city}. ` : ""}${customer.mobile ? "Consented mobile on file." : "No consented contact details yet; links can still be shared in this chat."}`
         : "") +
       kbBlock +
-      factBlock;
+      factBlock +
+      `\n\n# THIS TURN\nFirst respond directly to what the customer just said: answer their question, act on their request, or address their objection with a fact. Only then ask at most one question.`;
 
     const messages: Msg[] = [{ role: "system", content: system }, ...call.transcript.slice(-30).map((t) => ({ role: t.role, content: t.content }) as Msg)];
 
@@ -188,7 +189,7 @@ export async function POST(req: NextRequest) {
     if (reply && !ctx.ended && namesCallbackTime(clean, prevText) && !attempted.has("schedule_callback") && !attempted.has("note_customer_callback")) {
       call.toolLog.push("callback_check()");
       messages.push({ role: "assistant", content: reply });
-      messages.push({ role: "system", content: "The customer mentioned a callback time, but you answered without checking it. If they gave a complete date and time: when they will call you, call note_customer_callback; when you or a specialist should call them, call schedule_callback with customer_agreed false (true only if they have already clearly agreed to this exact time). Then reply from the tool's result. If the time is incomplete, just ask for it. Reply to the customer, not to this note." });
+      messages.push({ role: "system", content: "The customer mentioned a callback time, but you answered without checking it. If they are only asking whether they may call you, just say yes: you answer 24/7. If they gave a complete date and time: when they will call you, call note_customer_callback; when you or a specialist should call them, call schedule_callback with customer_agreed false (true only if they have already clearly agreed to this exact time). Then reply from the tool's result. If the time is incomplete, just ask for it. Reply to the customer, not to this note." });
       reply = "";
       await runLoop(3);
     }
@@ -211,6 +212,23 @@ export async function POST(req: NextRequest) {
       reply = "";
       await runLoop(2);
     }
+    // 2c1. A card recommendation must come with its fees, the first time a card is pitched on the call.
+    const pitched = CARDS.find((c) => reply.includes(c.name) || reply.includes(c.name.replace("Aakash ", "")));
+    if (reply && !ctx.ended && pitched && !priorFees && !feesMentioned(reply) && /(fit|suit|recommend|right card|best|ideal|सही|अच्छा|बढ़िया|योग्य|उत्तम|યોગ્ય|સારું)/i.test(reply)) {
+      call.toolLog.push("pitch_fee_check()");
+      messages.push({ role: "assistant", content: reply });
+      messages.push({ role: "system", content: `You recommended ${pitched.name} without its fees. Rewrite the reply keeping the recommendation and adding, in the same breath, its joining fee ₹${pitched.joiningFee} and annual fee ₹${pitched.annualFee} plus 18% GST, and the waiver (${pitched.feeWaiver}). Reply to the customer, not to this note.` });
+      reply = "";
+      await runLoop(2);
+    }
+    // 2c2. A reply that only asks for the name, when the customer said something real, ignores them.
+    if (reply && !ctx.ended && (idStatus === "new" || idStatus === "verified") && clean.length > 25 && onlyAsksName(reply)) {
+      call.toolLog.push("ignored_customer_check()");
+      messages.push({ role: "assistant", content: reply });
+      messages.push({ role: "system", content: "Your reply only asks for their name and ignores what they said. Answer or act on what they said first (recommend a card if you can). Do not ask for their name. Reply to the customer, not to this note." });
+      reply = "";
+      await runLoop(3);
+    }
     // The model sometimes finishes its tool calls without any words for the customer. Ask once more for
     // the spoken reply (no tools) instead of falling back to a generic line that ignores what they said.
     if (!reply) {
@@ -225,14 +243,6 @@ export async function POST(req: NextRequest) {
     // A reply in English keeps the honorific in English letters ("Chetan ji", not "Chetan જી").
     if (!/[\u0900-\u097F\u0A80-\u0AFF]/.test(reply.replace(/\s(जी|જી)(?=[\s,.!?]|$)/g, ""))) reply = reply.replace(/\s(जी|જી)(?=[\s,.!?]|$)/g, " ji");
 
-    // 2c2. A reply that only asks for the name, when the customer said something real, ignores them.
-    if (reply && !ctx.ended && (idStatus === "new" || idStatus === "verified") && clean.length > 25 && onlyAsksName(reply)) {
-      call.toolLog.push("ignored_customer_check()");
-      messages.push({ role: "assistant", content: reply });
-      messages.push({ role: "system", content: "Your reply only asks for their name and ignores what they said. Answer or act on what they said first (recommend a card if you can). Do not ask for their name. Reply to the customer, not to this note." });
-      reply = "";
-      await runLoop(3);
-    }
     // 2d. Last code checks: mobile numbers masked, no "ji" without a name, no repeated name request.
     const polished = polishReply(reply, lang, { dropNameAsk: idStatus === "new" || idStatus === "verified" });
     if (polished !== reply) {

@@ -64,5 +64,5 @@ export function polishReply(reply: string, lang: string, opts: { dropNameAsk: bo
 /** The reply is nothing but a request for the customer's name. */
 export function onlyAsksName(reply: string) {
   const parts = reply.split(/(?<=[.!?।])\s+/).filter((p) => p.trim());
-  return parts.length > 0 && parts.every((p) => NAME_ASK.test(p) || p.trim().length < 25);
+  return parts.some((p) => NAME_ASK.test(p)) && parts.every((p) => NAME_ASK.test(p) || p.trim().length < 25);
 }
