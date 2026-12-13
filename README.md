@@ -25,7 +25,12 @@ Calls from me (Neil) in the CRM and call records are real manual test calls; my 
 - **Checked before it is spoken**: every reply passes 13 compliance rules (RBI card directions and FREE-AI, DPDP Act, TRAI) before the customer hears it; anything missed is fixed after the call (details sent, correction, apology, review).
 - **A card decision tree** and a **67-question FAQ** (`/help`) that Riya answers from, looked up on every turn without an extra model call.
 - **A short live application** filled on the call; PAN and Aadhaar are never taken by voice (DigiLocker, simulated). The joining fee is charged only if the card is approved; payment links exist only for the secured card's fixed deposit.
-- **Callbacks** at a time the customer agrees to: Riya calls 10 AM to 9 PM (TRAI's default window), or 7 AM to 11 PM with the customer's confirmed consent; specialists Monday to Saturday, 10 AM to 7 PM. Staff can ring the customer from the CRM.
+- **Riya answers 24/7.** Calling-hour rules apply only to calls the bank places.
+- **Callbacks, run by a loop** (`lib/callbacks.ts`):
+  - *Riya calls the customer* at a time they agree to: 10 AM to 9 PM (TRAI's default window), or 7 AM to 11 PM with their confirmed consent; specialists Monday to Saturday, 10 AM to 7 PM. A confirmation and a reminder SMS go out; at the time the dialer rings the customer, retries twice 10 minutes apart, then sends a "we couldn't reach you" SMS with a link to talk to Riya.
+  - *The customer says they will call us*: noted in the CRM with a confirmation and a reminder SMS; closed when they call in, or marked missed 2 hours later for staff to follow up.
+  - No SMS between 9 PM and 10 AM: a reminder that would fall then goes at 8:45 PM the evening before; a confirmation for something booked at night waits until 10 AM.
+  - The loop runs every 15 seconds while any customer page is open, on every staff page load, and from a GitHub Actions schedule (which GitHub runs only every hour or two in practice). Staff can also ring a customer from the CRM.
 - **Riya Ops** (`/console`, staff only): live call monitor, CRM with an acquisition funnel and filters, call records, analytics, follow-ups and reminders, credit decisions, callback scheduler, messaging gateway, test suite.
 
 The bank, **Aakash Bank**, and all its cards, fees, phone numbers and emails are **fictional**, created for this demo.

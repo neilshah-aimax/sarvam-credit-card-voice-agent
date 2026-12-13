@@ -171,7 +171,7 @@ export function turnInstructions(opts: {
   ];
   if (opts.nowIndia) lines.push(`Current date and time in India: ${opts.nowIndia}. Use it to turn "tomorrow at 6" into an exact date for schedule_callback.`);
   if (opts.callbackContext) lines.push(opts.callbackContext);
-  lines.push(`City: ask which city they live in; never suggest one.`);
+  lines.push(`City: needed only for an application; ask for it then, never earlier, and never suggest one.`);
   if (opts.interestCardName) lines.push(`They opened the call from the ${opts.interestCardName} page; still check needs and eligibility first.`);
   if ((opts.declines ?? 0) >= 2) lines.push(`The customer has declined ${opts.declines} times. HARD STOP: do not pitch any card. Thank them, share contact details and close politely.`);
   else if ((opts.declines ?? 0) === 1) lines.push(`The customer has declined once. Offer at most one alternative (callback or SMS details) without pressure.`);
