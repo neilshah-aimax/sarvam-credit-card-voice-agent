@@ -123,7 +123,9 @@ export async function POST(req: NextRequest) {
     if (facts.length) call.toolLog.push(`computed_fact(${facts.length})`);
     const factBlock = facts.length ? `\n\n# EXACT FIGURES (computed from the bank's fee table; use these numbers)\n${facts.map((f) => `- ${f}`).join("\n")}` : "";
     // A mobile number given together with permission to use it is consent, in any language.
-    const consentNow = /(?<!\d)[6-9]\d{4}\s?\d{5}(?!\d)/.test(clean) && /(you can (use|save)|use it|save it|feel free|go ahead|use कर|save कर|इस्तेमाल कर|उपयोग कर|वापर|વાપર|ઉપયોગ કર|सेव कर)/i.test(clean);
+    const contactGiven = /(?<!\d)[6-9]\d{4}\s?\d{5}(?!\d)/.test(clean) || /@|\bat\s+(gmail|yahoo|outlook|hotmail|rediff)|\b(gmail|yahoo|outlook|hotmail|rediff)\s*(dot|\.)\s*com/i.test(clean);
+    const permission = /(you can (use|save)|use it|save it|feel free|go ahead|use कर|save कर|इस्तेमाल कर|उपयोग कर|वापर|વાપર|ઉપયોગ કર|सेव कर|use করতে পারেন|ব্যবহার কর|ওটা use|save করুন|ਵਰਤ ਸਕਦੇ|use ਕਰ)/i.test(clean);
+    const consentNow = contactGiven && permission;
     const kbBlock = kb.length
       ? `\n\n# KNOWLEDGE BASE (Aakash Bank Credit Card FAQ, retrieved for this turn)\n${kb.map((h) => `- ${h.text}`).join("\n")}`
       : "";
@@ -164,7 +166,7 @@ export async function POST(req: NextRequest) {
       (idStatus === "unverified"
         ? `\n\nTHIS TURN, BEFORE ANYTHING ELSE: the caller is not verified yet. If they confirmed they are ${call.identity?.recordName ?? "the recorded customer"}, ask them to tell you the city they gave last time (never say it yourself), and nothing else; then call confirm_identity with their answer. Do not save anything or ask about their needs until verified.`
         : "") +
-      (consentNow ? `\n\nTHIS TURN: the customer gave their mobile number AND permission to use it. That is consent: call update_customer with the mobile and consent true now, and never ask for consent again.` : "") +
+      (consentNow ? `\n\nTHIS TURN: the customer gave their contact details (mobile or email) AND permission to use them. That is consent: call update_customer with them and consent true now, and never ask for consent again.` : "") +
       `\n\n${idBlock}` +
       (idStatus === "verified" || idStatus === "new" || idStatus === "different_person"
         ? `\n${customer.name ? `Customer: ${customer.name}. ` : ""}${customer.city ? `City: ${customer.city}. ` : ""}${customer.mobile ? "Consented mobile on file." : "No consented contact details yet; links can still be shared in this chat."}`
@@ -232,6 +234,18 @@ export async function POST(req: NextRequest) {
       messages.push({ role: "system", content: "You started an application but haven't stated the fees on this call. Rewrite your reply to include the joining fee and annual fee (with GST and any waiver) and that interest applies only if the bill isn't paid in full, then what happens next. Reply to the customer, not to this note." });
       reply = "";
       await runLoop(2);
+    }
+    // 2c0. A card is recommended only if the decision tree chose it on this call (lib/cardTree.ts). A
+    // recommendation from the model's memory is sent back: ask the tree with what the customer said.
+    const recommends = /(fit|suit|recommend|right card|best|ideal|go with|perfect for|सही रहेगा|बेस्ट|उत्तम|योग्य|યોગ્ય|सुझाव|सलाह)/i;
+    const named = CARDS.find((c) => reply.includes(c.name) || reply.includes(c.name.replace("Aakash ", "")));
+    const treeCards = String(customer.profile.tree_cards ?? "");
+    if (reply && !ctx.ended && named && recommends.test(reply) && !treeCards.includes(named.name) && !attempted.has("recommend_cards")) {
+      call.toolLog.push("tree_check()");
+      messages.push({ role: "assistant", content: reply });
+      messages.push({ role: "system", content: `You recommended ${named.name} without the decision tree. Call recommend_cards now with only what the customer has said (spending they named, income, employment, credit history if they said it), then recommend from its result, including anything it says is not covered. Reply to the customer, not to this note.` });
+      reply = "";
+      await runLoop(3);
     }
     // 2c1. A card recommendation must come with its fees, the first time a card is pitched on the call.
     const pitched = CARDS.find((c) => reply.includes(c.name) || reply.includes(c.name.replace("Aakash ", "")));

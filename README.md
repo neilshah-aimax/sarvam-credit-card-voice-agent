@@ -7,7 +7,7 @@
 | Talk to Riya (customer side) | https://sarvam-credit-card-voice-agent.vercel.app/talk |
 | Riya Ops (staff side) | https://sarvam-credit-card-voice-agent.vercel.app/console (passcode in the submission email) |
 | Architecture note | https://claude.ai/artifact/GtPpaXb1mKfpUnAMu4BEaV |
-| Scored test suite | Riya Ops → Test suite (34 scripted cases, run on the live agent) |
+| Scored test suite | Riya Ops → Test suite (66 scripted conversations in 9 categories, run on the live agent; scores and fixes for every round) |
 
 **Five things to try in five minutes**
 
@@ -18,6 +18,26 @@
 5. **Follow the customer afterwards.** *CRM database* (funnel, filters, next step, Call now), *Messaging gateway* (every SMS and link, with opens and clicks), *Call records* (transcripts, translatable into 23 languages), *Test suite* (press Run all).
 
 Calls from me (Neil) in the CRM and call records are real manual test calls; my notes on them drove most fixes, and each issue became a case in the test suite.
+
+## If you notice something: deliberate trade-offs
+
+These are choices, not oversights. Each says what you may see, why, and what production would do.
+
+| What you may notice | Why it is this way | In production |
+|---|---|---|
+| **Riya speaks 4 languages** (English, Hindi, Marathi, Gujarati). Speak Punjabi or Bengali and she understands you, but answers in Hindi or English. | Sarvam's models cover 11 languages, but a language is "supported" only when its compliance wording, SMS templates and test cases exist and pass. I tested Punjabi and Bengali callers end to end; Riya says which languages she speaks rather than half-speaking another. | Adding a language = templates + test cases; the models need no change. |
+| **About 1.5 to 2 seconds** from you stopping to Riya speaking; rarely, a slow turn when Sarvam's speech-to-text is slow. | Speech-to-text runs per sentence (the browser detects when you stop), with a backup request if one is slow. Streaming speech-to-text was left out on purpose: it needs an always-on relay server (the API key must never reach a browser), replaces tuned turn-taking, and bills silence. See the architecture note. | Sarvam's realtime streaming via the voice agent platform. |
+| **Her text appears when her voice starts**, not before. | So text and voice stay together. If the voice is slow, the text shows within 3 seconds; if it fails, it shows with a notice. | Same. |
+| **Occasionally a short, careful reply** ("Let me put that another way…"). | Every reply is checked in code before it is spoken (13 rules). When a draft breaks one and the rewrite also fails, a safe line is spoken. I chose occasional caution over a compliance miss. | Same rules; tuned on real call volume. |
+| **Riya won't stretch a card**: a fuel customer who also travels is told the travel card needs more income, not that the fuel card "helps with travel". | The card decision tree is mutually exclusive: one card per need, in a fixed order, and a need she can't serve is said out loud. Shown to customers on the FAQ page. | Same tree, fed by the bank's real product rules. |
+| **She asks for income before suggesting a card.** | No guessing: without income she cannot know what you qualify for. A range is enough. | Same; pre-approved offers would skip it. |
+| **Consent is literal.** "Thanks, bye" never sends an application link; "okay, but are you recording me?" never books a callback. | Consent to apply or to a callback time is checked in code against your own last words, not the model's reading of them. | Same. |
+| **Test scores move a few points run to run** (best full rounds 98%). | The grader is a language model (Sarvam-105B) and so is Riya; the same case can pass one run and fail the next. A case that fails because Sarvam's API errored is retried once and marked. Every round, every fix, and every test I corrected is logged on the Test suite page. | A larger suite, several runs per case, and human review of disagreements. |
+| **The "call" is a browser page; SMS, payments, KYC and the credit decision are simulated.** | The assignment is the agent, not a telecom or payments integration. Every simulated step is labelled where it happens. | Telephony through Sarvam's platform or SIP; DLT-registered SMS; a payment gateway; DigiLocker or Video KYC; a real bureau pull. |
+| **Callbacks ring only if the customer has an Aakash Bank page open**; the scheduler's background job runs every hour or two. | GitHub's free scheduler is throttled, so the loop also runs every 15 seconds while any customer page is open and on every staff page load. | A real dialer and a per-minute scheduler. |
+| **Identity is checked with a question** (the city you gave last time), not an OTP. | A demo cannot send real OTPs; nothing stored is revealed until you pass. | OTP entered on a secure page, never spoken. |
+| **Staff pages share one passcode.** | Enough to keep the demo's staff views private. | Single sign-on, roles and an audit trail. |
+| **Cost: about ₹16 for a typical 7-minute call**, about 70% of it Riya's voice. | Measured from real calls at Sarvam's list prices. Shorter replies are the biggest cost and latency lever. | Volume pricing; cached instructions. |
 
 ## What it is
 
@@ -181,9 +201,4 @@ middleware.ts                Optional staff passcode
 
 ## Known limits and next steps
 
-- **SMS** is simulated: real SMS in India needs DLT registration and approved templates.
-- **Payments** are simulated: production would use a payment gateway's payment links and webhooks.
-- **Identity:** production would verify the mobile with an OTP, entered by the customer on a web page and never spoken, and do KYC through DigiLocker or Video KYC.
-- **Latency:** next step is Sarvam's streaming speech-to-text and streaming LLM output into the voice.
-- **Telephony:** the same agent can run on phone lines through Sarvam's voice agent platform or SIP.
-- **Evaluation:** a scripted test set of conversations, scored for accuracy, compliance and conversion, before any real launch.
+See **If you notice something: deliberate trade-offs** near the top. Next steps in order: streaming speech-to-text through Sarvam's voice agent platform, telephony, real OTP and KYC, more languages (templates and test cases), and a larger test suite run several times per case.

@@ -498,6 +498,8 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
     if (HAS_HISTORY.test(words)) args.has_credit_history = true;
     else if (args.has_credit_history === false && !NO_HISTORY.test(words)) delete args.has_credit_history;
     const result = recommendCards(args as RecommendArgs);
+    // Remembered so the chat route can check that any card Riya recommends is one the tree chose.
+    customer.profile.tree_cards = result.recommendations.map((r) => r.name).join(" | ");
     events.push({ kind: "recommend", profile: args, cards: result.recommendations.map((r) => r.name) });
     customer.stage = advanceStage(customer.stage, "interested");
     return JSON.stringify(result);
