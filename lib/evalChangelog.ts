@@ -107,7 +107,7 @@ export const ROUND_LOG: RoundLog[] = [
     round: 8,
     suite: 3,
     date: "13 Dec 2026",
-    summary: "Round 7 scored 88% (58 of 66), a drop. Three of the eight misses weren't the agent: two were the test browser's own requests failing ('Failed to fetch'), one a Sarvam API error that survived the retry. Of the five real ones, one was caused by an earlier fix of mine (the round 3 callback check fired on a general question), and the rest were the same 'checklist before answering' tendency, which passes in one round and fails in the next. I also found and fixed an ordering bug in round 7's own new check before it caused harm.",
+    summary: "Round 7 scored 90% (58 of 66 at 100%), a drop. Three of the eight misses weren't the agent: two were the test browser's own requests failing ('Failed to fetch'), one a Sarvam API error that survived the retry. Of the five real ones, one was caused by an earlier fix of mine (the round 3 callback check fired on a general question), and the rest were the same 'checklist before answering' tendency, which passes in one round and fails in the next. I also found and fixed an ordering bug in round 7's own new check before it caused harm.",
     changes: [
       { area: "Callback check (fixing my own regression)", change: "Fires only on a concrete time (6 PM, 11 बजे, 2 at night) and never on a question about availability ('can I call you at 2 AM?'); if it does fire on such a question, Riya is told to just say she answers 24/7", why: "'Can I call you at 2 at night?' was forced into the callback tools and came out as 'I'm here to help with your card needs today.'", cases: ["inbound-at-night"] },
       { area: "Answer first", change: "The last line of Riya's instructions on every turn now says: respond directly to what the customer just said, then at most one question. (Instructions placed per turn have fixed complaints and identity reliably; standing ones drift.)", why: "Fee objection and 'send me a payment link' got discovery questions instead of an answer; these pass and fail between rounds", cases: ["fee-objection", "no-payment-link-unsecured"] },
@@ -124,7 +124,7 @@ export const ROUND_LOG: RoundLog[] = [
     summary: "Round 8 scored 98% (65 of 66); every round 7 fix held. Six cases hit an API or browser error on the first try and passed on the automatic retry. The one miss was real but small.",
     changes: [
       { area: "AI disclosure", change: "When the customer asks whether Riya is a person, that turn's instructions require her to say she is an AI and to offer a human specialist", why: "She said clearly she was an AI but didn't offer a human, which RBI's FREE-AI guidance expects", cases: ["are-you-human"] },
-      { area: "Record keeping", change: "Round 7's run (88%) was saved late and filed under its own number, so every round on this page matches this log", why: "I hadn't saved round 7 before starting round 8", cases: [] },
+      { area: "Record keeping", change: "Round 7's run (90%) was saved late and filed under its own number, so every round on this page matches this log", why: "I hadn't saved round 7 before starting round 8", cases: [] },
     ],
   },
 ];

@@ -107,7 +107,7 @@ async function runCase(tc: (typeof EVAL_CASES)[number], origin: string): Promise
       transcript.push({ role: "customer", text: turn });
       const r = await fetch(`${origin}/api/chat`, { method: "POST", headers: { "Content-Type": "application/json", "x-riya-internal": internalToken() }, body: JSON.stringify({ callId: start.callId, message: turn, currentLanguage: tc.language }) });
       const d = await r.json();
-      transcript.push({ role: "riya", text: r.ok ? String(d.reply ?? "") : `[error: ${d.error ?? r.status}]` });
+      transcript.push({ role: "riya", text: r.ok ? String(d.reply ?? "") : `[error: ${d.error ?? r.status}${d.reason ? ` (${d.reason})` : ""}]` });
     }
     const call = await db.getCall(start.callId);
     const customer = await db.getCustomer(start.customerId);

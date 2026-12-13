@@ -19,6 +19,7 @@ import { db } from "@/lib/store";
 import { search } from "@/lib/retrieval";
 import { namesCallbackTime, nowInIndia } from "@/lib/callbacks";
 import { onlyAsksName, polishReply } from "@/lib/text";
+import { internalToken } from "@/lib/ratelimit";
 import { identityContext } from "@/lib/identity";
 import { CONTACT } from "@/lib/greetings";
 import { limited } from "@/lib/ratelimit";
@@ -312,6 +313,10 @@ export async function POST(req: NextRequest) {
     });
   } catch (err) {
     console.error("Chat error", err);
-    return NextResponse.json({ error: "The assistant is unavailable right now." }, { status: 502 });
+    // The test runner (internal token only) gets the upstream reason, so an outage or an exhausted
+    // quota can be told apart from a bug. Customers never see it.
+    const internal = req.headers.get("x-riya-internal") === internalToken();
+    const reason = internal ? String(err instanceof Error ? err.message : err).replace(/[A-Za-z0-9_-]{24,}/g, "…").slice(0, 300) : undefined;
+    return NextResponse.json({ error: "The assistant is unavailable right now.", reason }, { status: 502 });
   }
 }
