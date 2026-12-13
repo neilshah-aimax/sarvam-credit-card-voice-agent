@@ -37,6 +37,17 @@ const SAFE_FALLBACK: Record<string, string> = {
   "gu-IN": "માફ કરશો, હું આ બીજી રીતે કહું. credit card વિશે હું આપની બીજી કઈ રીતે મદદ કરી શકું?",
 };
 
+// Claims in a reply that must be backed by a tool that succeeded in the same turn.
+const CLAIMS: { what: string; re: RegExp; tools: string[] }[] = [
+  { what: "sent the application link", re: /(application|form|आवेदन|अर्ज|અરજી)[^.?!।]{0,80}(link|लिंक|લિંક)[^.?!।]{0,60}(sent|shared|भेज (दी|दिया|रही|दी है)|पाठव|મોકલ)/i, tools: ["create_application", "start_application", "submit_application"] },
+  { what: "sent a payment link", re: /(payment|भुगतान|पेमेंट)[^.?!।]{0,40}(link|लिंक)[^.?!।]{0,60}(sent|shared|भेज (दी|दिया|रही))/i, tools: ["send_payment_link"] },
+  { what: "booked a callback", re: /(callback|call back|कॉल बैक)[^.?!।]{0,80}(is booked|has been booked|booked for|book (कर दिया|हो गया|कर दी)|schedule (कर दिया|हो गया|कर दी)|बुक (कर दिया|हो गया))/i, tools: ["schedule_callback"] },
+  { what: "sent the card details", re: /(details|जानकारी|माहिती|વિગત)[^.?!।]{0,60}(sms|email|ईमेल)[^.?!।]{0,40}(sent|कर दी|कर दिया|भेज दी|पाठवली|મોકલી)/i, tools: ["send_info", "create_application"] },
+];
+function unbackedClaims(reply: string, done: Set<string>) {
+  return CLAIMS.filter((c) => c.re.test(reply) && !c.tools.some((t) => done.has(t))).map((c) => c.what);
+}
+
 export async function POST(req: NextRequest) {
   const blocked = await limited(req, "chat");
   if (blocked) return blocked;
@@ -128,23 +139,39 @@ export async function POST(req: NextRequest) {
     // 2. Agent loop with tools.
     let reply = "";
     let model = "";
-    for (let step = 0; step < 6; step++) {
-      const { message, model: used } = await callLLM(messages);
-      model = used;
-      const calls = message.tool_calls ?? [];
-      if (!calls.length) {
-        reply = cleanForSpeech(message.content ?? "");
-        break;
+    const succeeded = new Set<string>(); // tools that ran without an error this turn
+    const runLoop = async (steps: number) => {
+      for (let step = 0; step < steps; step++) {
+        const { message, model: used } = await callLLM(messages);
+        model = used;
+        const calls = message.tool_calls ?? [];
+        if (!calls.length) {
+          reply = cleanForSpeech(message.content ?? "");
+          return;
+        }
+        messages.push({ role: "assistant", content: message.content ?? "", tool_calls: calls });
+        for (const c of calls) {
+          const result = await runTool(c.function.name, c.function.arguments, ctx);
+          if (!/"ok":\s*false/.test(result)) succeeded.add(c.function.name);
+          messages.push({ role: "tool", tool_call_id: c.id, content: result });
+        }
+        if (ctx.ended && message.content?.trim()) {
+          reply = cleanForSpeech(message.content);
+          return;
+        }
       }
-      messages.push({ role: "assistant", content: message.content ?? "", tool_calls: calls });
-      for (const c of calls) {
-        const result = await runTool(c.function.name, c.function.arguments, ctx);
-        messages.push({ role: "tool", tool_call_id: c.id, content: result });
-      }
-      if (ctx.ended && message.content?.trim()) {
-        reply = cleanForSpeech(message.content);
-        break;
-      }
+    };
+    await runLoop(6);
+
+    // 2b. Honesty check: a reply that says something was sent or booked must be backed by a tool that
+    // actually did it this turn. Otherwise the model gets one chance to do it, or to say it truthfully.
+    const unbacked = unbackedClaims(reply, succeeded);
+    if (reply && unbacked.length && !ctx.ended) {
+      call.toolLog.push(`honesty_check(${unbacked.join(", ")})`);
+      messages.push({ role: "assistant", content: reply });
+      messages.push({ role: "system", content: `Your reply says you ${unbacked.join(" and ")}, but no tool did that in this turn. If the customer asked for it and you have what is needed, call the tool now; otherwise rewrite your reply without that claim. Reply to the customer, not to this note.` });
+      reply = "";
+      await runLoop(3);
     }
     // The model sometimes finishes its tool calls without any words for the customer. Ask once more for
     // the spoken reply (no tools) instead of falling back to a generic line that ignores what they said.

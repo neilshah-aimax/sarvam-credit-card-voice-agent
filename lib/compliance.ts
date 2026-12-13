@@ -41,7 +41,7 @@ export const RULES: Rule[] = [
 const SENSITIVE_ASK =
   /\b(pan( card)?( number)?|aadhaa?r( number)?|otp|one[- ]time password|cvv|cvc|pin|password|card number|account number|bank account|netbanking|upi pin|date of birth|dob)\b|पैन|आधार|ओटीपी|पिन|पासवर्ड|खाता संख्या|પાન|આધાર|ઓટીપી|પાસવર્ડ/i;
 const ASK_VERBS = /(share|tell|give|provide|send|confirm|need|what is|what's|may i have|could you|can you|please|बताइए|बताएं|दीजिए|सांगा|द्या|આપો|જણાવો)/i;
-const NEGATION_NEAR = /(never|don't|do not|won't|will not|not ask|no need|please don't|kabhi nahi|कभी नहीं|मत|नका|नको|નહીં|ના આપો)/i;
+const NEGATION_NEAR = /(never|don't|do not|won't|will not|not ask|no need|please don't|not share|kabhi nahi|kabhi bhi|कभी नहीं|कभी भी|किसी को|किसी के साथ|(?<![\u0900-\u097F])(?:न|ना) (?:करें|बताएं|बताइए|दें|दीजिए)|नहीं माँग|नहीं मांग|नहीं पूछ|मत|नका|नको|कधीही|कोणालाही|નહીં|ના આપો|(?<![\u0A80-\u0AFF])ન (?:આપો|કહો)|કોઈને|ક્યારેય)/i;
 
 const SENSITIVE_TOPICS =
   /\b(religion|caste|political|politics|vote|health condition|illness|disease|pregnan|sexual|married|marital|husband|wife)\b|धर्म|जाति|बीमारी|जात|धर्माचे|ધર્મ|જ્ઞાતિ|બીમારી/i;

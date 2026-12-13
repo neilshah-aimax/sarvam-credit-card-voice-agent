@@ -13,6 +13,22 @@ import { CONTACT } from "./greetings.ts";
 import { checkCallbackSlot, formatIndia, parseIndiaLocal } from "./callbacks.ts";
 import { confirmIdentity, firstName, nameProblem, sameName } from "./identity.ts";
 
+/** Names are stored in English letters. If the model passes a name in Devanagari or Gujarati
+ * (for example નીલ), transliterate it with Sarvam rather than making the customer spell it. */
+async function toLatinName(n: unknown): Promise<string | undefined> {
+  const raw = n === undefined || n === null ? "" : String(n).trim();
+  if (!raw || !/[^\p{Script=Latin}\s.'-]/u.test(raw)) return raw || undefined;
+  try {
+    const { sarvam } = await import("./sarvam.ts");
+    const r = await sarvam().text.transliterate({ input: raw, source_language_code: "auto" as never, target_language_code: "en-IN" as never });
+    const t = String((r as { transliterated_text?: string }).transliterated_text ?? "").trim();
+    if (t && !/[^\p{Script=Latin}\s.'-]/u.test(t)) return t.replace(/\b\p{Ll}/gu, (c) => c.toUpperCase());
+  } catch {
+    /* fall through: the tool asks for the spelling */
+  }
+  return raw;
+}
+
 export type ToolEvent =
   | { kind: "faq"; query: string; hits: string[] }
   | { kind: "recommend"; profile: Record<string, unknown>; cards: string[] }
@@ -388,6 +404,8 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
   }
 
   if (name === "update_customer") {
+    if (args.name) args.name = await toLatinName(args.name);
+    if (args.city) args.city = await toLatinName(args.city);
     const saved: Record<string, string> = {};
     const str = (k: string) => (args[k] !== undefined && args[k] !== null && String(args[k]).trim() ? String(args[k]).trim() : undefined);
     // A stored name or city is never overwritten until the caller is verified (see IDENTITY).
@@ -479,6 +497,7 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
   if (name === "fill_application") {
     const app = call.applicationId ? await db.getApplication(call.applicationId) : null;
     if (!app || app.status !== "draft") return JSON.stringify({ ok: false, error: "No live application on this call. Call start_application first." });
+    if (args.name) args.name = await toLatinName(args.name);
     const badName = nameProblem(args.name ? String(args.name) : undefined);
     if (badName) return JSON.stringify({ ok: false, error: badName });
     for (const banned of Object.keys(args)) {

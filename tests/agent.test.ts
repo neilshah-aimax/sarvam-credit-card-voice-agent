@@ -337,3 +337,14 @@ test("remediation: a missed closing gets the details sent, shows as fixed, and n
   await remediate(call, cust, complianceState(call.transcript, { ...opts, events: call.compliance }), "https://example.test");
   assert.equal((await db.listMessages()).filter((m) => m.customerId === cust.id).length, msgs.length);
 });
+
+test("guard: warnings never to share an OTP are not treated as asking for it", () => {
+  const ctx = { declines: 0, pitchingCard: false };
+  for (const r of [
+    "कृपया अपना OTP किसी को न बताइए, Aakash Bank कभी भी OTP नहीं माँगता।",
+    "Please never share your OTP with anyone, including me.",
+    "તમારો OTP કોઈને ન આપો, બેંક ક્યારેય OTP માંગતી નથી.",
+  ])
+    assert.ok(!checkAgentReply(r, ctx).some((v) => v.rule === "no_sensitive_data"), r);
+  assert.ok(checkAgentReply("Could you please tell me the OTP you just received?", ctx).some((v) => v.rule === "no_sensitive_data"));
+});

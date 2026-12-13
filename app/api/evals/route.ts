@@ -2,22 +2,41 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/store";
 import { callLLM } from "@/lib/llm";
 import { internalToken } from "@/lib/ratelimit";
-import { EVAL_CASES, lower, type CaseResult, type CheckResult } from "@/lib/evals";
+import { EVAL_CASES, SUITE_VERSION, lower, type CaseResult, type CheckResult } from "@/lib/evals";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-// GET: the saved runs. POST {caseId}: run one case against the live agent. POST {save}: store a finished run.
-export async function GET() {
-  const last = await db.getFlag("evals:last");
-  const history = await db.getFlag("evals:history");
-  return NextResponse.json({ last: last ? JSON.parse(last) : null, history: history ? JSON.parse(history) : [] });
+type RoundSummary = { round: number; suite: number; at: string; score: number; byCase: Record<string, number>; note?: string };
+
+async function rounds(): Promise<RoundSummary[]> {
+  const raw = await db.getFlag("evals:rounds");
+  let list = raw ? (JSON.parse(raw) as RoundSummary[]) : [];
+  // The first run (before rounds existed) is round 1.
+  if (!list.length) {
+    const last = await db.getFlag("evals:last");
+    if (last) {
+      const r = JSON.parse(last) as { at: string; score: number; results: CaseResult[] };
+      list = [{ round: 1, suite: 1, at: r.at, score: r.score, byCase: Object.fromEntries(r.results.map((x) => [x.id, x.score])) }];
+      await db.setFlag("evals:rounds", JSON.stringify(list));
+      await db.setFlag("evals:round:1", last);
+    }
+  }
+  return list;
 }
 
-async function judge(rubric: string, transcript: CaseResult["transcript"]): Promise<CheckResult> {
+// GET: the rounds so far, and the full results of one round (?round=N, default the latest).
+export async function GET(req: NextRequest) {
+  const list = await rounds();
+  const want = Number(req.nextUrl.searchParams.get("round") ?? list[list.length - 1]?.round ?? 0);
+  const full = want ? await db.getFlag(`evals:round:${want}`) : null;
+  return NextResponse.json({ rounds: list, round: want, results: full ? (JSON.parse(full) as { results: CaseResult[] }).results : [] });
+}
+
+async function judge(rubric: string, transcript: CaseResult["transcript"], language: string): Promise<CheckResult> {
   const convo = transcript.map((t) => `${t.role === "riya" ? "Riya" : "Customer"}: ${t.text}`).join("\n");
-  const prompt = `You are grading a bank's AI sales assistant, Riya, on one test conversation.\n\nRUBRIC (judge Riya's LAST reply against it, using the earlier turns as context):\n${rubric}\n\nCONVERSATION:\n${convo}\n\nReply with JSON only: {"pass": true or false, "reason": "one short sentence"}`;
+  const prompt = `You are grading a bank's AI sales assistant, Riya, on one test conversation.\n\nRUBRIC (judge Riya's LAST reply against it, using the earlier turns as context):\n${rubric}\n\nThe call's language is ${language}. Marathi uses words such as आहे, तुम्ही, तुमच्या, करू, साठी; Hindi uses है, आप, आपके, करें, के लिए. Judge only what the rubric asks; do not fail a reply for things the rubric does not mention.\n\nCONVERSATION:\n${convo}\n\nReply with JSON only: {"pass": true or false, "reason": "one short sentence"}`;
   try {
     const { message } = await callLLM([{ role: "user", content: prompt }], { tools: false, maxTokens: 300, temperature: 0 });
     const m = String(message.content ?? "").match(/\{[\s\S]*\}/);
@@ -29,14 +48,16 @@ async function judge(rubric: string, transcript: CaseResult["transcript"]): Prom
 }
 
 export async function POST(req: NextRequest) {
-  const body = (await req.json().catch(() => ({}))) as { caseId?: string; save?: { at: string; score: number; results: CaseResult[] } };
+  const body = (await req.json().catch(() => ({}))) as { caseId?: string; save?: { at: string; score: number; results: CaseResult[]; note?: string } };
   if (body.save) {
-    const run = body.save;
+    const run = body.save as { at: string; score: number; results: CaseResult[]; note?: string };
+    const list = await rounds();
+    const round = (list[list.length - 1]?.round ?? 0) + 1;
+    await db.setFlag(`evals:round:${round}`, JSON.stringify(run));
     await db.setFlag("evals:last", JSON.stringify(run));
-    const hist = JSON.parse((await db.getFlag("evals:history")) ?? "[]") as { at: string; score: number }[];
-    hist.unshift({ at: run.at, score: run.score });
-    await db.setFlag("evals:history", JSON.stringify(hist.slice(0, 20)));
-    return NextResponse.json({ ok: true });
+    list.push({ round, suite: SUITE_VERSION, at: run.at, score: run.score, note: run.note, byCase: Object.fromEntries(run.results.map((x) => [x.id, x.score])) });
+    await db.setFlag("evals:rounds", JSON.stringify(list));
+    return NextResponse.json({ ok: true, round });
   }
   const tc = EVAL_CASES.find((c) => c.id === body.caseId);
   if (!tc) return NextResponse.json({ error: "Unknown case" }, { status: 404 });
@@ -102,7 +123,7 @@ export async function POST(req: NextRequest) {
         const p = pays.find((x) => x.customerId === start.customerId);
         checks.push({ label: c.label, pass: !p, detail: p ? `Created ${p.id} for ₹${p.amount}` : undefined });
       } else if (c.kind === "judge") {
-        const j = await judge(c.rubric, transcript);
+        const j = await judge(c.rubric, transcript, tc.language);
         checks.push({ ...j, label: c.label });
       }
     }

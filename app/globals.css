@@ -391,3 +391,7 @@ b.good { color: #166534; } b.warn { color: #9a3412; } b.bad, p.bad { color: #991
 .logo-suffix { font-size: 13px; font-weight: 700; color: #fff; background: #0f2a6b; border-radius: 6px; padding: 2px 8px; margin-left: 4px; }
 .rule.fixed .ri { background: #fef3c7; color: #92400e; }
 .cevents li.remediated { background: #ecfdf5; }
+.roundlog { margin: 0 0 18px; }
+.roundlog h4 { margin: 0 0 4px; }
+tr.catrow td { background: #f3f6fa; padding-top: 10px; }
+.kpis b.small { font-size: 14px; }
