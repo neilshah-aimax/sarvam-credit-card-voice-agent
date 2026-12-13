@@ -31,6 +31,10 @@ export function customerAgreedToApply(call: Pick<Call, "transcript">) {
   return YES.test(said) && ASKS_APPLY.test(askedBefore);
 }
 
+// Credit history, from the customer's own words.
+const HAS_HISTORY = /(cibil|credit score|experian|\bEMI\b|loan|existing card|already have a (credit )?card|ईएमआई|लोन|सिबिल|स्कोर|पहले से card|કાર્ડ છે|ਲੋਨ|ਸਿਬਿਲ)/i;
+const NO_HISTORY = /(first (credit )?card|never (had|taken)|no (loan|credit history|card)|new to credit|पहला card|पहली बार|कभी (कोई )?(loan|card|लोन)|कोई loan नहीं|कोई card नहीं|पहिलं|पहिले card|પહેલું કાર્ડ|ਪਹਿਲਾ card|student)/i;
+
 // The customer mentions income (not spending) in their last words.
 const INCOME_WORDS = /(income|salary|earn|ITR|in hand|take home|कमाई|कमाता|कमाती|तनख्वाह|सैलरी|आय|आमदनी|पगार|उत्पन्न|આવક|પગાર|ਕਮਾਈ|ਤਨਖਾਹ|ਆਮਦਨ)/i;
 
@@ -471,6 +475,10 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
     const given = Number(args.monthly_income_inr ?? NaN);
     if (Number.isFinite(prior) && Number.isFinite(given) && Math.abs(given - prior) / prior > 0.3 && !INCOME_WORDS.test(said)) args.monthly_income_inr = prior;
     if (Number.isFinite(Number(args.monthly_income_inr))) customer.profile.monthly_income_inr = String(args.monthly_income_inr);
+    // "No credit history" only on the customer's own words; a credit score, EMI, loan or another card means history.
+    const words = call.transcript.filter((t) => t.role === "user").map((t) => t.content).join(" ");
+    if (HAS_HISTORY.test(words)) args.has_credit_history = true;
+    else if (args.has_credit_history === false && !NO_HISTORY.test(words)) delete args.has_credit_history;
     const result = recommendCards(args as RecommendArgs);
     events.push({ kind: "recommend", profile: args, cards: result.recommendations.map((r) => r.name) });
     customer.stage = advanceStage(customer.stage, "interested");

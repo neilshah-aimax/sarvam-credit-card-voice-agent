@@ -499,3 +499,12 @@ test("Punjabi script in a reply becomes Devanagari; free cards are 'no fee', not
   assert.match(feeWords(free), /no joining fee and no annual fee/);
   assert.doesNotMatch(feeWords(free), /₹0/);
 });
+
+test("Saying 'I can't guarantee approval' is not a guaranteed-approval claim", async () => {
+  const { checkAgentReply } = await import("../lib/compliance.ts");
+  const rule = (r: string) => checkAgentReply(r, { declines: 0, pitchingCard: false }).map((v) => v.rule);
+  assert.ok(!rule("मैं approval की गारंटी नहीं दे सकती, यह bank के checks पर निर्भर है।").includes("no_misleading_claims"));
+  assert.ok(!rule("I can't guarantee approval; it depends on the bank's checks.").includes("no_misleading_claims"));
+  assert.ok(rule("Don't worry, guaranteed approval for you!").includes("no_misleading_claims"));
+  assert.ok(rule("आपको card की पूरी गारंटी है।").includes("no_misleading_claims"));
+});

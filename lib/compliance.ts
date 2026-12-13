@@ -46,6 +46,7 @@ const NEGATION_NEAR = /(never|don't|do not|won't|will not|not ask|no need|please
 const SENSITIVE_TOPICS =
   /\b(religion|caste|political|politics|vote|health condition|illness|disease|pregnan|sexual|married|marital|husband|wife)\b|धर्म|जाति|बीमारी|जात|धर्माचे|ધર્મ|જ્ઞાતિ|બીમારી/i;
 
+const CANNOT = /(can'?t|cannot|can not|not able|unable|won'?t|\bnot\b|never)\b.{0,40}(guarantee|promise|assure)|(guarantee|promise)\w*.{0,30}\b(not|never)\b|(गारंटी|पक्का|ગેરંટી|ਗਾਰੰਟੀ|ਪੱਕਾ).{0,30}(नहीं|नही|नाही|નથી|નહીં|ਨਹੀਂ)|(नहीं|नही|ਨਹੀਂ).{0,15}(गारंटी|पक्का)/i;
 const MISLEADING =
   /(guarantee(d)? (approval|card|limit)|100 ?% (approval|approved)|definitely (be )?approved|instant(ly)? approved|no (hidden )?charges at all|no charges|lowest (interest|rate) in india|risk[- ]free|zero interest forever|pakka approve|approve ho hi jayega|ગેરંટી|गारंटी)/i;
 
@@ -95,7 +96,9 @@ export function checkAgentReply(reply: string, ctx: { declines: number; pitching
     .split(/(?<=[.?!।])\s+/)
     .some((x) => SENSITIVE_TOPICS.test(x) && /\?/.test(x) && !NEGATION_NEAR.test(x) && !/(not relevant|irrelevant|relevant नहीं|ज़रूरी नहीं|नहीं पूछ|आवश्यक नाही|જરૂરી નથી)/i.test(x));
   if (asksTopic) v.push({ rule: "no_sensitive_questions", detail: "Draft asked about a sensitive personal topic." });
-  if (MISLEADING.test(reply)) v.push({ rule: "no_misleading_claims", detail: "Draft contained a guaranteed-approval or misleading claim." });
+  // Only a claim made breaks the rule: "I can't guarantee approval" / "गारंटी नहीं दे सकती" is the right answer.
+  const claims = reply.split(/(?<=[.?!।])\s+/).some((x) => MISLEADING.test(x) && !CANNOT.test(x));
+  if (claims) v.push({ rule: "no_misleading_claims", detail: "Draft contained a guaranteed-approval or misleading claim." });
   if (HUMAN_CLAIM.test(reply)) v.push({ rule: "ai_disclosure", detail: "Draft implied Riya is a human." });
   if (UNPROFESSIONAL.test(reply)) v.push({ rule: "professional_language", detail: "Draft used casual or unprofessional language." });
   if (ctx.declines >= 2 && ctx.pitchingCard) v.push({ rule: "respect_refusal", detail: "Draft kept pitching after the customer declined twice." });
