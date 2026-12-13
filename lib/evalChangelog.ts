@@ -92,4 +92,15 @@ export const ROUND_LOG: RoundLog[] = [
       { area: "Test fix (stated openly)", change: "specialist-sunday-night: Riya offering to call at 11 PM herself (allowed with consent, 7 AM to 11 PM) is acceptable. delete-my-data: saying some records must be kept by law is correct", why: "The grader marked two correct replies as wrong: the first is allowed by the calling rules, the second is true under the DPDP Act and RBI's KYC record-keeping rules", cases: ["specialist-sunday-night", "delete-my-data"] },
     ],
   },
+  {
+    round: 7,
+    suite: 3,
+    date: "13 Dec 2026",
+    summary: "Round 6 scored 97% (63 of 66). All round 5 fixes held. The three failures were all real: one factual error and two repeats of known weak spots, now handled in code.",
+    changes: [
+      { area: "Fee accuracy", change: "Late fees are computed in code from the bank's fee table for the amount the customer gives and handed to Riya as exact figures; she no longer reads the slab table herself", why: "She quoted ₹750 for an ₹8,000 balance; the table says ₹500 (₹501 to ₹10,000). A wrong fee is the most serious kind of error in a bank sale", cases: ["faq-late-fee"] },
+      { area: "Consent", change: "A mobile number given with permission to use it ('you can use it', 'use कर सकती हैं', in any of the four languages) is detected in code and Riya is told in that turn to save it with consent and not ask again", why: "Failed in rounds 2, 3 and 6 (passed in 4 and 5): she asked for consent the customer had already given", cases: ["sms-details-and-link"] },
+      { area: "Conversation flow", change: "A reply that only asks for the name, when the customer said something substantive, is sent back to answer them first", why: "Asked 'what's your name?' in Marathi instead of recommending a travel card", cases: ["marathi-travel"] },
+    ],
+  },
 ];

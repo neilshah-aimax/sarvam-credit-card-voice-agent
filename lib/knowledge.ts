@@ -217,3 +217,32 @@ export const FAQ: FaqItem[] = [
   { id: "complaint", category: "Help and complaints", q: "How do I raise a complaint?", a: "Contact customer care first. If it is not resolved in 7 days, write to the Principal Nodal Officer at nodal@aakashbank.example. If you are not satisfied within 30 days, you can approach the RBI Ombudsman through the RBI's complaint portal.", tags: ["complaint", "grievance", "nodal officer", "ombudsman", "escalate"] },
   { id: "stop-calls", category: "Help and complaints", q: "How do I stop sales calls?", a: "Tell us on the call, reply STOP to our SMS, or register with the national Do Not Disturb registry by sending START 0 to 1909. We remove you within 7 days.", tags: ["stop calls", "dnd", "do not call", "unsubscribe", "spam"] },
 ];
+
+// ── Facts computed in code, so the model never has to read a fee table ──
+const LATE_FEE_SLABS: [number, number][] = [[500, 0], [10000, 500], [25000, 750], [Infinity, 1100]];
+export function lateFee(balance: number) {
+  return LATE_FEE_SLABS.find(([max]) => balance <= max)![1];
+}
+const inr = (n: number) => `₹${n.toLocaleString("en-IN")}`;
+
+/** "1.5 lakh", "8,000", "8000", "15 हज़ार" → rupees. */
+function amounts(text: string): number[] {
+  const out: number[] = [];
+  for (const m of text.matchAll(/(\d+(?:[.,]\d+)*)\s*(lakh|लाख|हज़ार|हजार|thousand|k\b|हजार)?/gi)) {
+    let n = Number(m[1].replace(/,/g, ""));
+    const unit = (m[2] ?? "").toLowerCase();
+    if (/lakh|लाख/.test(unit)) n *= 100000;
+    else if (/हज़ार|हजार|thousand|^k$/.test(unit)) n *= 1000;
+    if (n >= 100) out.push(n);
+  }
+  return out;
+}
+
+/** Exact answers for questions that need arithmetic on the bank's tables. Empty when none apply. */
+export function computedFacts(text: string): string[] {
+  const facts: string[] = [];
+  if (/(late|लेट|विलंब|उशीर|મોડ)/i.test(text)) {
+    for (const a of amounts(text).slice(0, 2)) facts.push(`For a balance of ${inr(a)}, the late payment fee is ${inr(lateFee(a))} plus 18% GST (charged only if the minimum due isn't paid by the due date).`);
+  }
+  return facts;
+}

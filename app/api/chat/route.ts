@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { SYSTEM_PROMPT, turnInstructions } from "@/lib/prompt";
-import { CARDS } from "@/lib/knowledge";
+import { CARDS, computedFacts } from "@/lib/knowledge";
 import { cleanForSpeech } from "@/lib/sarvam";
 import { callLLM, type Msg } from "@/lib/llm";
 import { runTool, missingFields, type ToolContext, type ToolEvent } from "@/lib/tools";
@@ -18,7 +18,7 @@ import {
 import { db } from "@/lib/store";
 import { search } from "@/lib/retrieval";
 import { namesCallbackTime, nowInIndia } from "@/lib/callbacks";
-import { polishReply } from "@/lib/text";
+import { onlyAsksName, polishReply } from "@/lib/text";
 import { identityContext } from "@/lib/identity";
 import { CONTACT } from "@/lib/greetings";
 import { limited } from "@/lib/ratelimit";
@@ -110,6 +110,11 @@ export async function POST(req: NextRequest) {
     const hits = search(clean, 3).filter((h) => h.id.startsWith("faq:"));
     const kb = hits.length && hits[0].score >= 8 ? hits.filter((h) => h.score >= hits[0].score * 0.55) : [];
     if (kb.length) call.toolLog.push(`faq_lookup(${kb.map((h) => h.id.replace("faq:", "")).join(", ")})`);
+    const facts = computedFacts(clean);
+    if (facts.length) call.toolLog.push(`computed_fact(${facts.length})`);
+    const factBlock = facts.length ? `\n\n# EXACT FIGURES (computed from the bank's fee table; use these numbers)\n${facts.map((f) => `- ${f}`).join("\n")}` : "";
+    // A mobile number given together with permission to use it is consent, in any language.
+    const consentNow = /(?<!\d)[6-9]\d{4}\s?\d{5}(?!\d)/.test(clean) && /(you can (use|save)|use it|save it|feel free|go ahead|use कर|save कर|इस्तेमाल कर|उपयोग कर|वापर|વાપર|ઉપયોગ કર|सेव कर)/i.test(clean);
     const kbBlock = kb.length
       ? `\n\n# KNOWLEDGE BASE (Aakash Bank Credit Card FAQ, retrieved for this turn)\n${kb.map((h) => `- ${h.text}`).join("\n")}`
       : "";
@@ -138,11 +143,13 @@ export async function POST(req: NextRequest) {
       (idStatus === "unverified"
         ? `\n\nTHIS TURN, BEFORE ANYTHING ELSE: the caller is not verified yet. If they confirmed they are ${call.identity?.recordName ?? "the recorded customer"}, ask them to tell you the city they gave last time (never say it yourself), and nothing else; then call confirm_identity with their answer. Do not save anything or ask about their needs until verified.`
         : "") +
+      (consentNow ? `\n\nTHIS TURN: the customer gave their mobile number AND permission to use it. That is consent: call update_customer with the mobile and consent true now, and never ask for consent again.` : "") +
       `\n\n${idBlock}` +
       (idStatus === "verified" || idStatus === "new" || idStatus === "different_person"
         ? `\n${customer.name ? `Customer: ${customer.name}. ` : ""}${customer.city ? `City: ${customer.city}. ` : ""}${customer.mobile ? "Consented mobile on file." : "No consented contact details yet; links can still be shared in this chat."}`
         : "") +
-      kbBlock;
+      kbBlock +
+      factBlock;
 
     const messages: Msg[] = [{ role: "system", content: system }, ...call.transcript.slice(-30).map((t) => ({ role: t.role, content: t.content }) as Msg)];
 
@@ -218,6 +225,14 @@ export async function POST(req: NextRequest) {
     // A reply in English keeps the honorific in English letters ("Chetan ji", not "Chetan જી").
     if (!/[\u0900-\u097F\u0A80-\u0AFF]/.test(reply.replace(/\s(जी|જી)(?=[\s,.!?]|$)/g, ""))) reply = reply.replace(/\s(जी|જી)(?=[\s,.!?]|$)/g, " ji");
 
+    // 2c2. A reply that only asks for the name, when the customer said something real, ignores them.
+    if (reply && !ctx.ended && (idStatus === "new" || idStatus === "verified") && clean.length > 25 && onlyAsksName(reply)) {
+      call.toolLog.push("ignored_customer_check()");
+      messages.push({ role: "assistant", content: reply });
+      messages.push({ role: "system", content: "Your reply only asks for their name and ignores what they said. Answer or act on what they said first (recommend a card if you can). Do not ask for their name. Reply to the customer, not to this note." });
+      reply = "";
+      await runLoop(3);
+    }
     // 2d. Last code checks: mobile numbers masked, no "ji" without a name, no repeated name request.
     const polished = polishReply(reply, lang, { dropNameAsk: idStatus === "new" || idStatus === "verified" });
     if (polished !== reply) {

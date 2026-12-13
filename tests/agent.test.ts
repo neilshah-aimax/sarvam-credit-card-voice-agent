@@ -437,3 +437,18 @@ test("Replies never speak a full mobile number, a nameless ji, or a second name 
   assert.equal(polishReply("Everyday Cashback gives 5% on online shopping. May I know your name, please?", "en-IN", { dropNameAsk: true }), "Everyday Cashback gives 5% on online shopping.");
   assert.equal(polishReply("May I know your name, please?", "en-IN", { dropNameAsk: true }), "May I know your name, please?");
 });
+
+test("Late fees come from the fee table, computed in code", async () => {
+  const { computedFacts, lateFee } = await import("../lib/knowledge.ts");
+  assert.deepEqual([400, 500, 8000, 10000, 10001, 25000, 30000].map(lateFee), [0, 0, 500, 500, 750, 750, 1100]);
+  assert.match(computedFacts("What's the late payment fee if my balance is 8,000 rupees?")[0], /₹8,000.*₹500/);
+  assert.match(computedFacts("late fee on 1.5 lakh?")[0], /₹1,50,000.*₹1,100/);
+  assert.equal(computedFacts("What is the annual fee?").length, 0);
+});
+
+test("Detects a reply that only asks for the name", async () => {
+  const { onlyAsksName } = await import("../lib/text.ts");
+  assert.ok(onlyAsksName("तुमचं नाव सांगाल का, please?"));
+  assert.ok(onlyAsksName("Thank you. May I know your name, please?"));
+  assert.ok(!onlyAsksName("Travel Plus gives you lounge access at airports. May I know your name?"));
+});
