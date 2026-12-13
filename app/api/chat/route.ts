@@ -49,6 +49,9 @@ const VERIFY_Q: Record<string, (name: string) => string> = {
   "gu-IN": (n) => `આભાર${n ? ` ${n} જી` : ""}. આપની સુરક્ષા માટે, ગયા વખતે આપે અમને કયું શહેર જણાવ્યું હતું?`,
 };
 
+// An answer that stops on a word that needs something after it ("Tomorrow at", "कल शाम को").
+const MISSING_PIECE = /(\b(at|on|by|around|from|before|after|between)|\b(को|पर|बजे से|से पहले|के बाद)|ला|ના)\s*[.…,-]*\s*$/i;
+
 // The customer asks not to be interrupted, or trails off mid-sentence ("so my address is", "and the").
 const LET_ME_FINISH = /(don'?t cut me|stop (cutting|interrupting)|let me (finish|complete|speak|talk)|don'?t interrupt|wait,? (wait|let)|hold on|one (second|minute)|बीच में (मत|न)|मुझे (बोलने|पूरा) (दो|करने दो)|रुको|रुकिए|एक (मिनट|सेकंड)|थांबा|મને બોલવા દો|ਰੁਕੋ|আমাকে বলতে দিন|দাঁড়ান)|(\b(and|the|so|my|address is|number is|pin code is|code is|street is)|\bमेरा (पता|address)( है)?|और)[.,\s]*$/i;
 
@@ -165,6 +168,9 @@ export async function POST(req: NextRequest) {
         : liveApp && liveApp.status === "submitted"
           ? `\nApplication ${liveApp.id} is already submitted on this call. Do not resubmit; next is DigiLocker verification. Nothing is paid now; the joining fee is charged only if approved, on the first statement (only the secured card's deposit has a payment link).`
           : "") +
+      (MISSING_PIECE.test(clean) && !LET_ME_FINISH.test(clean)
+        ? `\n\nTHIS TURN: their answer stopped before the important part (for example "Tomorrow at"). Ask only for the missing piece in a few words ("What time tomorrow?"). Do not say "go ahead", and do not guess or book anything.`
+        : "") +
       (LET_ME_FINISH.test(clean)
         ? `\n\nTHIS TURN: the customer wants to finish speaking, or trailed off while dictating. Reply with at most three words, such as "Sure, go ahead." Do not apologise at length or repeat a question.`
         : "") +
