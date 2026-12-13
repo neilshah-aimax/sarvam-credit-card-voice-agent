@@ -224,10 +224,11 @@ async function sendPlanned(cb: Callback, item: PlannedSms, baseUrl: string) {
   const inbound = cb.direction === "customer_calls";
   const kind =
     item.kind === "missed_call" ? "callback_missed"
+    : item.kind === "rescheduled" ? "callback_rescheduled"
     : item.kind === "confirmation" ? (inbound ? "customer_callback_booked" : "callback_booked")
     : inbound ? "customer_callback_reminder" : "callback_reminder";
   const link = `${baseUrl}/talk?callback=${cb.id}`;
-  const body = render(kind, lang, { name: customer.name ?? "Customer", topic: cb.topic, when: formatIndia(cb.dueAt) });
+  const body = render(kind, lang, { name: customer.name ?? "Customer", topic: cb.topic, when: formatIndia(cb.dueAt), old: cb.movedFrom ? formatIndia(cb.movedFrom) : "" });
   const channel = customer.mobile ? ("sms" as const) : ("email" as const);
   const msg = await sendMessage({ customerId: cb.customerId, kind: "callback", channel, to: (customer.mobile ?? customer.email)!, link, body, ref: { type: "cb", id: cb.id }, language: lang });
   item.sentAt = new Date().toISOString();
@@ -238,6 +239,31 @@ async function sendPlanned(cb: Callback, item: PlannedSms, baseUrl: string) {
   }
 }
 
+/** The first time at or after `from` when a specialist can call (Mon to Sat, 10 AM to 7 PM), in 30-minute steps. */
+export function nextSpecialistSlot(from: Date, now = new Date()) {
+  let t = Math.ceil(Math.max(from.getTime(), now.getTime() + 30 * 60_000) / (30 * 60_000)) * 30 * 60_000;
+  for (let i = 0; i < 14 * 48; i++, t += 30 * 60_000) if (checkCallbackSlot(new Date(t), { specialist: true }, now).ok) return new Date(t);
+  return null;
+}
+
+/** A specialist callback booked when specialists don't work (a past bug, or a manual edit) is moved to the
+ *  next time they do, and the customer gets an apology SMS with the new time and a link to change it. */
+function moveIfSpecialistUnavailable(cb: Callback, now: Date) {
+  if (!cb.specialist || (cb.direction ?? "riya_calls") !== "riya_calls" || !isOpen(cb) || cb.status === "dialing") return false;
+  const due = new Date(cb.dueAt);
+  if (due.getTime() <= now.getTime() || checkCallbackSlot(due, { specialist: true }, now).ok) return false;
+  const next = nextSpecialistSlot(due, now);
+  if (!next) return false;
+  cb.movedFrom = cb.dueAt;
+  cb.dueAt = next.toISOString();
+  cb.status = "scheduled";
+  cb.outcome = `Moved by the bank from ${formatIndia(cb.movedFrom)}: specialists call Monday to Saturday, 10 AM to 7 PM. The customer was sent an apology with the new time.`;
+  const kept = (cb.sms ?? []).filter((m) => m.sentAt || m.skipped);
+  const reminder = planSms(next, now).filter((m) => m.kind === "reminder");
+  cb.sms = [...kept, { kind: "rescheduled", at: nextSmsMoment(now).toISOString(), note: inSmsHours(now) ? undefined : "Held until 10 AM." }, ...reminder];
+  return true;
+}
+
 /** One pass of the loop. Returns what it did, for the scheduler's log. */
 export async function dispatchDueCallbacks(baseUrl: string, now = new Date()) {
   const done: string[] = [];
@@ -246,6 +272,11 @@ export async function dispatchDueCallbacks(baseUrl: string, now = new Date()) {
     if (!isOpen(cb) && !cb.sms?.some((m) => m.kind === "missed_call" && !m.sentAt && !m.skipped)) continue;
     let changed = false;
     cb.sms ??= [];
+    // 0. A specialist booked at a time they don't work: move it and apologise.
+    if (moveIfSpecialistUnavailable(cb, now)) {
+      done.push(`${cb.id}: moved to ${formatIndia(cb.dueAt)} (specialist unavailable)`);
+      changed = true;
+    }
     // Older bookings made before the loop existed: give them a reminder plan too.
     if (!cb.sms.length && isOpen(cb) && Date.parse(cb.dueAt) > t) {
       cb.sms = planSms(new Date(cb.dueAt), now).filter((m) => m.kind === "reminder");

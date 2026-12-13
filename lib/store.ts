@@ -105,8 +105,10 @@ export type Callback = {
   attempts?: CallAttempt[];
   /** SMS planned for this callback and when each goes out (outside 10 AM to 9 PM they wait for the window) */
   sms?: PlannedSms[];
-  /** Why the callback ended as missed */
+  /** Why the callback ended as missed, or why it was moved */
   outcome?: string;
+  /** The original time, if the bank moved a callback booked at a time the caller isn't available */
+  movedFrom?: string;
   createdAt: string;
 };
 
@@ -119,7 +121,7 @@ export type CallAttempt = {
 };
 
 export type PlannedSms = {
-  kind: "confirmation" | "reminder" | "missed_call";
+  kind: "confirmation" | "reminder" | "missed_call" | "rescheduled";
   /** When it is due to go out (ISO) */
   at: string;
   /** Why it waits, e.g. "held until 10 AM: no messages between 9 PM and 10 AM" */

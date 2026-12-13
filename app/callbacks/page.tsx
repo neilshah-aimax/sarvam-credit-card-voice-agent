@@ -7,7 +7,7 @@ import { AutoRefresh } from "@/components/AutoRefresh";
 export const dynamic = "force-dynamic";
 
 const LABEL = { scheduled: "Scheduled", reminder_sent: "Reminder sent", dialing: "Dialling", completed: "Done", missed: "Missed", cancelled: "Cancelled" } as const;
-const SMS_LABEL = { confirmation: "Confirmation", reminder: "Reminder", missed_call: "Couldn't reach you" } as const;
+const SMS_LABEL = { confirmation: "Confirmation", reminder: "Reminder", missed_call: "Couldn't reach you", rescheduled: "Apology, new time" } as const;
 const ATTEMPT = { ringing: "ringing…", answered: "answered", no_answer: "no answer", declined: "declined" } as const;
 const time = (iso: string) => new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true }).format(new Date(iso));
 
@@ -47,7 +47,7 @@ export default async function Callbacks({ searchParams }: { searchParams: { msg?
                 const inbound = c.direction === "customer_calls";
                 return (
                   <tr key={c.id}>
-                    <td><b>{formatIndia(c.dueAt)}</b>{c.requested ? <><br /><span className="muted small">&quot;{c.requested}&quot;</span></> : null}</td>
+                    <td><b>{formatIndia(c.dueAt)}</b>{c.movedFrom ? <><br /><span className="small bad">Moved from {formatIndia(c.movedFrom)}</span></> : null}{c.requested ? <><br /><span className="muted small">&quot;{c.requested}&quot;</span></> : null}</td>
                     <td><a href={`/crm/${c.customerId}`}>{p?.name ?? "Unknown"}</a><br /><span className="muted small">{maskMobile(p?.mobile) || "no mobile"} · {LANG_LABEL[c.language] ?? c.language}</span></td>
                     <td>{inbound ? "Customer calls us" : c.specialist ? "Specialist calls" : "Riya calls"}{c.outsideHoursConsent ? <><br /><span className="muted small">Outside 10 AM–9 PM, customer consented</span></> : null}</td>
                     <td className="small">{c.topic}</td>

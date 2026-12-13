@@ -79,6 +79,12 @@ const T: Record<string, Record<MsgLang, string>> = {
     "mr-IN": "Aakash Bank: प्रिय {name}, आठवण: तुम्ही {when} ला {topic} बद्दल call करणार होता. Riya 24/7 उपलब्ध आहे; टॅप करा: {link}",
     "gu-IN": "Aakash Bank: પ્રિય {name}, યાદ અપાવીએ કે આપે {when} એ {topic} વિશે call કરવાનું કહ્યું હતું. Riya 24/7 ઉપલબ્ધ છે; ટેપ કરો: {link}",
   },
+  callback_rescheduled: {
+    "en-IN": "Aakash Bank: Dear {name}, we're sorry: your specialist callback about {topic} was booked for {old}, when our specialists aren't available. That was our mistake. We've moved it to {when}, the next available time. To choose a different time, tap: {link}",
+    "hi-IN": "Aakash Bank: प्रिय {name}, क्षमा करें: {topic} के बारे में आपका specialist callback {old} के लिए बुक हो गया था, जब हमारे specialists उपलब्ध नहीं होते। यह हमारी गलती थी। हमने इसे {when} पर कर दिया है, जो अगला उपलब्ध समय है। कोई और समय चुनने के लिए टैप करें: {link}",
+    "mr-IN": "Aakash Bank: प्रिय {name}, क्षमस्व: {topic} बद्दलचा तुमचा specialist callback {old} साठी बुक झाला होता, जेव्हा आमचे specialists उपलब्ध नसतात. ही आमची चूक होती. आम्ही तो {when} ला हलवला आहे, जी पुढची उपलब्ध वेळ आहे. दुसरी वेळ निवडण्यासाठी टॅप करा: {link}",
+    "gu-IN": "Aakash Bank: પ્રિય {name}, માફ કરશો: {topic} વિશેનો આપનો specialist callback {old} માટે બુક થયો હતો, જ્યારે અમારા specialists ઉપલબ્ધ નથી હોતા. એ અમારી ભૂલ હતી. અમે તેને {when} પર ખસેડ્યો છે, જે આગળનો ઉપલબ્ધ સમય છે. બીજો સમય પસંદ કરવા ટેપ કરો: {link}",
+  },
   callback_missed: {
     "en-IN": "Aakash Bank: Dear {name}, we tried to call you about {topic} but couldn't reach you. Talk to Riya any time, 24/7, or pick a new time: {link}",
     "hi-IN": "Aakash Bank: प्रिय {name}, हमने {topic} के बारे में आपको call किया पर बात नहीं हो पाई। Riya से कभी भी (24/7) बात करें या नया समय चुनें: {link}",

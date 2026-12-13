@@ -459,3 +459,22 @@ test("Callback check fires on a real time, not on 'can I call you at night?'", (
   assert.ok(namesCallbackTime("Call me back tomorrow at 1 AM, I'm free then.", ""));
   assert.ok(namesCallbackTime("I want a human specialist to call me this Sunday at 11 PM about refunds.", ""));
 });
+
+test("A specialist callback booked when specialists don't work is moved to the next slot, with an apology SMS", async () => {
+  const cust = { id: newIdForTest("CUS"), visitorIds: [], language: "hi-IN", stage: "callback" as const, profile: {}, callIds: [], mobile: "9876500996", name: "Neil", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+  await db.saveCustomer(cust);
+  const now = ist("2026-12-13T19:20");
+  const cb = { id: newIdForTest("CB"), customerId: cust.id, callId: "", dueAt: ist("2026-12-20T19:30").toISOString(), requested: "20 December at 7:30 PM", topic: "refunds", language: "hi-IN", specialist: true, status: "scheduled" as const, direction: "riya_calls" as const, sms: [], createdAt: now.toISOString() };
+  await db.saveCallback(cb);
+  await dispatchDueCallbacks("https://x", now);
+  const c = (await db.getCallback(cb.id))!;
+  assert.equal(istClock(c.dueAt), "21, 10:00"); // Monday 10 AM, the next time a specialist can call
+  assert.equal(istClock(c.movedFrom!), "20, 19:30");
+  const apology = c.sms?.find((m) => m.kind === "rescheduled");
+  assert.ok(apology?.sentAt, "apology sent straight away (7:20 PM is within message hours)");
+  // A valid specialist slot is left alone.
+  const ok = { ...cb, id: newIdForTest("CB"), dueAt: ist("2026-12-14T16:30").toISOString(), movedFrom: undefined, sms: [] };
+  await db.saveCallback(ok);
+  await dispatchDueCallbacks("https://x", now);
+  assert.equal((await db.getCallback(ok.id))!.movedFrom, undefined);
+});
