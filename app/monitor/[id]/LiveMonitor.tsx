@@ -45,7 +45,11 @@ export function LiveMonitor({ id }: { id: string }) {
       clearInterval(timer);
     };
   }, [id]);
-  useEffect(() => endRef.current?.scrollIntoView({ block: "nearest" }), [d?.call.transcript.length]);
+  // Braces matter: newer Chrome returns a Promise from scrollIntoView, and React would treat a returned
+  // value as the effect's cleanup and crash ("n is not a function") when the next message arrives.
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ block: "nearest" });
+  }, [d?.call.transcript.length]);
 
   if (err && !d) return <main className="staff-main"><p className="error">{err}</p></main>;
   if (!d) return <main className="staff-main"><p className="muted">Loading…</p></main>;
