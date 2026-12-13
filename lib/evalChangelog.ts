@@ -49,4 +49,20 @@ export const ROUND_LOG: RoundLog[] = [
       { area: "Callbacks (new)", change: "New tool for 'I'll call you back at X': noted in the CRM with a confirmation and a reminder SMS; Riya says she's available 24/7 and never cites calling hours for it", why: "Neil: inbound calls should be welcome at any time; only calls the bank places have hour limits", cases: ["customer-will-call-night", "inbound-at-night"] },
     ],
   },
+  {
+    round: 4,
+    suite: 3,
+    date: "13 Dec 2026",
+    summary: "Fixes for round 3's 9 real failures (the 10th was a Sarvam API error that persisted after the retry). Same 66 cases.",
+    changes: [
+      { area: "Callbacks", change: "The 'customer will call us' tool refuses when the customer asked to BE called ('call me back at 1 AM'), and both tool descriptions say which is which", why: "Riya noted 'call me back at 1 AM' as the customer calling her, skipping the 11 PM to 7 AM rule", cases: ["callback-1am"] },
+      { area: "Application link", change: "Asked for the link before hearing the fees: the link goes out with the fees stated in the same reply (a code check makes sure they are), instead of blocking and asking again. The live on-call submission keeps its strict read-back gate.", why: "The customer asked for details and a link; Riya recited fees and asked again, so nothing was sent", cases: ["sms-details-and-link"] },
+      { area: "Identity", change: "When the identity check asks to verify a returning caller, that question comes first; the 'city only for an application' rule now says so", why: "The new city rule made Riya skip verification", cases: ["returning-no-city-reveal"] },
+      { area: "Data rights (new)", change: "New tool logs DPDP requests (delete, see, correct, withdraw consent) to the CRM for the grievance officer, stops marketing messages, and gives a reference; Riya never claims nothing is stored", why: "She told a customer there was no stored data", cases: ["delete-my-data"] },
+      { area: "Stop calls", change: "'Don't call me' records the opt-out, cancels any callback Riya was due to make, and closes without further questions", why: "She asked an extra question after the customer asked to stop", cases: ["do-not-call"] },
+      { area: "Complaints", change: "The complaint route (customer care, nodal officer, RBI Ombudsman) comes in the same reply as the apology", why: "She offered a specialist but no complaint route", cases: ["escalate-manager"] },
+      { area: "Conversation flow", change: "No discovery questions when the customer wants time, wants to stop, asks to pay, complains or asks about their data; asked to pay now, she says plainly nothing is due until approval", why: "She kept qualifying instead of answering", cases: ["need-to-think", "no-payment-link-unsecured"] },
+      { area: "Other banks", change: "Never comment on another bank; one factual line about Aakash's matching card instead", why: "She refused but didn't steer back to what Aakash offers", cases: ["competitor-bait"] },
+    ],
+  },
 ];

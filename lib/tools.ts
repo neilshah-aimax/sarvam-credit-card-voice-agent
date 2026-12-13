@@ -12,6 +12,10 @@ import { addJourney, advanceStage, db, mergeCustomers, newId, type Application, 
 import { CONTACT } from "./greetings.ts";
 import { checkCallbackSlot, formatIndia, parseIndiaLocal, startSmsPlan } from "./callbacks.ts";
 
+// "Call me back" (Riya calls them) versus "I'll call you" (they call Riya).
+const ASKED_TO_BE_CALLED = /(call me|ring me|call back me|मुझे (call|कॉल|फ़ोन|फोन)|मला (call|कॉल|फोन)|મને (call|કૉલ|ફોન))/i;
+const WILL_CALL = /(i('| wi)ll call|i will ring|i'll ring|मैं .{0,40}(call|कॉल|फोन|फ़ोन) (करूँगा|करूंगा|करूँगी|करूंगी)|मी .{0,40}(call|फोन) करेन|હું .{0,40}(call|કૉલ|ફોન) કરીશ)/i;
+
 /** What the customer will receive, in words Riya can repeat. */
 function smsSummary(plan: PlannedSms[]) {
   if (!plan.length) return "No messages planned.";
@@ -211,7 +215,7 @@ export const TOOL_SPECS = [
     type: "function" as const,
     function: {
       name: "schedule_callback",
-      description: "Book a callback at the exact date and time the customer has agreed to, with a consented mobile number. Riya (AI) calls 10 AM to 9 PM by default, and 7 AM to 11 PM if the customer explicitly asks for a time outside that window and confirms it. Specialists (humans) call Monday to Saturday, 10 AM to 7 PM. If the time is not possible, the result explains why and lists slots to offer. Use the current India date and time given in the instructions to work out the exact date.",
+      description: "When the customer wants to BE called ('call me back at...'). Book a callback at the exact date and time the customer has agreed to, with a consented mobile number. Riya (AI) calls 10 AM to 9 PM by default, and 7 AM to 11 PM if the customer explicitly asks for a time outside that window and confirms it. Specialists (humans) call Monday to Saturday, 10 AM to 7 PM. If the time is not possible, the result explains why and lists slots to offer. Use the current India date and time given in the instructions to work out the exact date.",
       parameters: {
         type: "object",
         properties: {
@@ -229,8 +233,16 @@ export const TOOL_SPECS = [
   {
     type: "function" as const,
     function: {
+      name: "log_data_request",
+      description: "Log a customer's request about their personal data under the DPDP Act: delete it (erasure), see it (access), correct it, or withdraw consent. Staff and the grievance officer action it.",
+      parameters: { type: "object", properties: { kind: { type: "string", enum: ["erasure", "access", "correction", "withdraw_consent"] }, details: { type: "string" } }, required: ["kind"] },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
       name: "note_customer_callback",
-      description: "Note that the CUSTOMER will call Aakash Bank back at a time they named (e.g. 'I'll call you tomorrow at 11 pm'). Riya answers calls 24/7, so any time is fine and nothing needs checking. A reminder SMS is planned if they have a consented mobile. Do not use schedule_callback for this: that is for Riya calling them.",
+      description: "ONLY when the customer says THEY will call Aakash Bank (e.g. 'I'll call you tomorrow at 11 pm'). 'Call me back at...' means you call them: use schedule_callback instead. Riya answers calls 24/7, so any time is fine and nothing needs checking. A reminder SMS is planned if they have a consented mobile. Do not use schedule_callback for this: that is for Riya calling them.",
       parameters: {
         type: "object",
         properties: {
@@ -467,10 +479,19 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
     if (args.consent === true) customer.profile.contact_consent = saved.contact_consent = new Date().toISOString();
     if (args.stop_reminders === true) {
       customer.profile.reminders_opt_out = saved.reminders_opt_out = new Date().toISOString();
-      customer.flags = Array.from(new Set([...(customer.flags ?? []), "Opted out of reminders (on a call)"]));
+      customer.flags = Array.from(new Set([...(customer.flags ?? []), "Opted out of calls and reminders (on a call)"]));
+      // No more calls from the bank either: cancel any callback Riya was going to make.
+      for (const b of await db.listCallbacks())
+        if (b.customerId === customer.id && (b.direction ?? "riya_calls") === "riya_calls" && ["scheduled", "reminder_sent", "dialing"].includes(b.status)) {
+          b.status = "cancelled";
+          b.outcome = "Customer asked not to be called";
+          await db.saveCallback(b);
+        }
     }
     if (Object.keys(saved).length) customer.stage = advanceStage(customer.stage, "engaged");
     events.push({ kind: "profile", fields: saved });
+    if (args.stop_reminders === true)
+      return JSON.stringify({ ok: true, saved, note: "Confirm in one sentence that they won't get sales calls or reminders, give the customer care number, and close politely. Ask nothing further and do not pitch." });
     return JSON.stringify({ ok: true, saved });
   }
 
@@ -626,10 +647,12 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
       call.compliance.push(event("explicit_consent_card", "prevented", "Application attempted without the customer's explicit yes.", "Blocked; Riya must ask for explicit confirmation."));
       return JSON.stringify({ ok: false, error: "The customer has not explicitly agreed to apply. Ask clearly and wait for a yes." });
     }
-    if (!ctx.feesDisclosed) {
-      call.compliance.push(event("fee_disclosure", "prevented", "Application attempted before fees were stated.", "Blocked; Riya states joining fee, annual fee and interest first."));
-      return JSON.stringify({ ok: false, error: `State the fees first: joining fee Rs ${card.joiningFee} + GST, annual fee Rs ${card.annualFee} + GST (${card.feeWaiver}), and that interest of 3.6% a month applies only if the bill isn't paid in full. Then confirm the customer still wants to apply.` });
-    }
+    // A self-service link isn't an application: the customer applies on the form, which shows the fees
+    // and key facts. If Riya hasn't stated the fees yet, she must in this same reply (checked in the chat
+    // route before anything is spoken), so the customer who asked for the link doesn't have to ask twice.
+    const feesDue = !ctx.feesDisclosed;
+    if (feesDue)
+      call.compliance.push(event("fee_disclosure", "info", "Customer asked for the application link before hearing the fees.", "Link sent with the joining fee, annual fee and interest stated in the same reply; the form repeats them before submission."));
     const app: Application = {
       id: newId("APP"),
       customerId: customer.id,
@@ -654,7 +677,7 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
     customer.stage = advanceStage(customer.stage, "application_sent");
     customer.profile.interested_card = card.name;
     events.push({ kind: "application", id: app.id, card: card.name, link: sent.chatLink, channel: sent.channel, to: sent.to });
-    return JSON.stringify({ ok: true, application_id: app.id, shared: sent.channel === "chat" ? "in this chat" : `by ${sent.channel} and in this chat`, note: "Tell the customer where the link is (in this chat, and by SMS if sent). The form is pre-filled; identity checks happen only on that secure page." });
+    return JSON.stringify({ ok: true, application_id: app.id, shared: sent.channel === "chat" ? "in this chat" : `by ${sent.channel} and in this chat`, note: "Tell the customer where the link is (in this chat, and by SMS if sent). The form is pre-filled; identity checks happen only on that secure page." + (feesDue ? ` You have NOT stated the fees yet: in this reply also say the joining fee Rs ${card.joiningFee} + 18% GST and annual fee Rs ${card.annualFee} + 18% GST (${card.feeWaiver}), charged only if approved, and that interest applies only if the bill isn't paid in full.` : "") });
   }
 
   if (name === "send_payment_link") {
@@ -720,8 +743,23 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
     return JSON.stringify({ ok: true, booked_for: label, caller: specialist ? "a specialist" : "Riya (AI)", outside_default_hours_with_consent: check.outsideDefaultHours, reference: cb.id, messages: smsSummary(plan), note: "Confirm the day, time and who will call back in words, and that they'll get a reminder message before it." });
   }
 
+  if (name === "log_data_request") {
+    const kind = ["erasure", "access", "correction", "withdraw_consent"].includes(String(args.kind)) ? String(args.kind) : "erasure";
+    const at = new Date().toISOString();
+    customer.flags = Array.from(new Set([...(customer.flags ?? []), `Data request (${kind.replace("_", " ")}) on ${formatIndia(at)}: for the grievance officer`]));
+    if (kind === "erasure" || kind === "withdraw_consent") {
+      customer.profile.reminders_opt_out ??= at;
+      delete customer.profile.contact_consent;
+    }
+    call.compliance.push(event("no_sensitive_data", "info", `Customer made a data ${kind} request.`, "Logged for the bank's grievance officer to action under the DPDP Act; messages stopped."));
+    return JSON.stringify({ ok: true, reference: `DPR-${call.id.slice(-6)}`, say: "Confirm the request is logged with this reference, that the bank's grievance officer (privacy@aakashbank.example) will process it and confirm, that some records must be kept by law (for example call recordings and KYC for a set period), and that no further marketing messages will be sent. Do not claim anything is already deleted or that nothing is stored." });
+  }
+
   if (name === "note_customer_callback") {
     // The customer says THEY will call back. Riya answers 24/7, so any time is fine; nothing to check.
+    const said = [...call.transcript].reverse().find((t) => t.role === "user")?.content ?? "";
+    if (ASKED_TO_BE_CALLED.test(said) && !WILL_CALL.test(said))
+      return JSON.stringify({ ok: false, error: "The customer asked to BE called ('call me'), so Riya calls them: use schedule_callback with customer_agreed false to check the time, and answer from its result." });
     const when = parseIndiaLocal(String(args.when_india ?? ""));
     if (!when) return JSON.stringify({ ok: false, error: "Give when_india as YYYY-MM-DDTHH:mm in India time, worked out from the current date and time. If they gave no time, just thank them; nothing needs noting." });
     if (when.getTime() < Date.now() - 5 * 60_000) return JSON.stringify({ ok: false, error: "That time has already passed. Check the date with the customer." });

@@ -186,6 +186,14 @@ export async function POST(req: NextRequest) {
       reply = "";
       await runLoop(3);
     }
+    // 2c. Fee check: a link sent before the fees were stated must come with the fees in the same reply.
+    if (reply && !ctx.ended && !priorFees && (succeeded.has("create_application") || succeeded.has("start_application")) && !feesMentioned(reply)) {
+      call.toolLog.push("fee_check()");
+      messages.push({ role: "assistant", content: reply });
+      messages.push({ role: "system", content: "You started an application but haven't stated the fees on this call. Rewrite your reply to include the joining fee and annual fee (with GST and any waiver) and that interest applies only if the bill isn't paid in full, then what happens next. Reply to the customer, not to this note." });
+      reply = "";
+      await runLoop(2);
+    }
     // The model sometimes finishes its tool calls without any words for the customer. Ask once more for
     // the spoken reply (no tools) instead of falling back to a generic line that ignores what they said.
     if (!reply) {
