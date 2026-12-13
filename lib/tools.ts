@@ -59,7 +59,7 @@ const NAMES_LANGUAGE: Record<string, RegExp> = {
 };
 
 // "Call me back" (Riya calls them) versus "I'll call you" (they call Riya).
-const ASKED_TO_BE_CALLED = /(call me|ring me|call back me|मुझे (call|कॉल|फ़ोन|फोन)|मला (call|कॉल|फोन)|મને (call|કૉલ|ફોન))/i;
+const ASKED_TO_BE_CALLED = /(call me|ring me|call back me|call me back|मुझे.{0,60}(call|कॉल|फ़ोन|फोन)|(call ?back|कॉल ?बैक) (कीजिए|करिए|करो|करना|कर दीजिए)|मला.{0,40}(call|कॉल|फोन)|મને.{0,40}(call|કૉલ|ફોન)|ਮੈਨੂੰ.{0,40}(call|ਫ਼ੋਨ|ਫੋਨ)|আমাকে.{0,40}(call|ফোন))/i;
 const WILL_CALL = /(i('| wi)ll call|i will ring|i'll ring|मैं .{0,40}(call|कॉल|फोन|फ़ोन) (करूँगा|करूंगा|करूँगी|करूंगी)|मी .{0,40}(call|फोन) करेन|હું .{0,40}(call|કૉલ|ફોન) કરીશ)/i;
 
 /** What the customer will receive, in words Riya can repeat. */
@@ -361,7 +361,7 @@ export function recommendCards(args: RecommendArgs) {
           : `Age 21+; salaried Rs ${c.minMonthlyIncomeSalaried.toLocaleString("en-IN")}+ a month or self-employed ITR Rs ${c.minAnnualIncomeSelfEmployed.toLocaleString("en-IN")}+ a year; credit score about ${c.minCreditScore}+`,
     }));
   if (!ranked.length)
-    return { recommendations: [], decision_path: tree.path, not_eligible: notEligible, next: tree.ask, note: "No card can be recommended yet. First answer anything the customer asked (fees, features, a card they named) from the knowledge base; then do what 'next' says. Never guess a card." };
+    return { recommendations: [], decision_path: tree.path, not_eligible: notEligible, next: tree.ask, note: "No personal recommendation yet. First answer what the customer asked: if they asked which card is for a need (online shopping, travel, fuel), name the one card built for that need and its main benefit and fees, and say whether they qualify depends on income; answer fee or feature questions from the knowledge base. Then do what 'next' says." };
   return {
     recommendations: ranked,
     decision_path: tree.path,

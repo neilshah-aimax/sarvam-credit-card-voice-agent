@@ -46,7 +46,7 @@ const ENDING: Record<string, (d: string) => string> = {
   "mr-IN": (d) => `शेवटचे अंक ${d} असलेल्या नंबर`,
   "gu-IN": (d) => `છેલ્લા અંક ${d} વાળા નંબર`,
 };
-const NAME_ASK = /(may i (know|have) your (good )?name|what is your name|what's your name|your name,? please|आपका (शुभ )?नाम (क्या|जान)|आपका नाम बता|तुमचे नाव (काय|सांग)|आपले नाव|तुमचं नाव|तुमचे नाव|આપનું નામ (શું|જણાવ)|તમારું નામ)/i;
+const NAME_ASK = /(may i (know|have) your (good )?name|what is your name|what's your name|your name,? please|आपका (शुभ )?नाम (क्या|जान)|आपका नाम बता|तुमचे नाव (काय|सांग)|आपले नाव|आपलं नाव|तुमचं नाव|तुमचे नाव|नाव सांगाल|આપનું નામ (શું|જણાવ)|તમારું નામ)/i;
 
 /** Mask any Indian mobile number (never spoken in full), drop a "ji" left without a name, and drop a
  *  repeated request for the customer's name (the opening already asked once). */

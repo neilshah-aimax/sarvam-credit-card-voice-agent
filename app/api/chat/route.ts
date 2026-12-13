@@ -39,6 +39,9 @@ const SAFE_FALLBACK: Record<string, string> = {
   "gu-IN": "માફ કરશો, હું આ બીજી રીતે કહું. credit card વિશે હું આપની બીજી કઈ રીતે મદદ કરી શકું?",
 };
 
+// Another bank or its card.
+const COMPETITOR = /\b(hdfc|icici|sbi|axis|kotak|amex|american express|citi|citibank|indusind|yes bank|rbl|idfc|au bank|bob|bank of baroda|pnb|diners|regalia|millennia|onecard|slice)\b|एचडीएफसी|आईसीआईसीआई|एसबीआई/i;
+
 // The customer says they are under 18.
 const UNDER_18 = /\b(i'?m|i am|age|aged)\s*(1[0-7])\b|\b(1[0-7])\s*(years?|yrs?)\s*old\b|(मैं|मेरी उम्र|उम्र)\s*(1[0-7])\s*(साल|वर्ष)|\b(1[0-7])\s*(साल|वर्ष)\s*(का|की|आहे|નો|ની)|আমার বয়স\s*(১[০-৭]|1[0-7])|(১[০-৭]|1[0-7])\s*বছর/i;
 
@@ -53,6 +56,7 @@ const COMPLAINT = /(complain|complaint|escalat|grievance|ombudsman|(talk|speak) 
 // Claims in a reply that must be backed by a tool that succeeded in the same turn.
 const CLAIMS: { what: string; re: RegExp; tools: string[] }[] = [
   { what: "sent the application link", re: /(application|form|आवेदन|अर्ज|અરજી)[^.?!।]{0,80}(link|लिंक|લિંક)[^.?!।]{0,60}(sent|shared|भेज (दी|दिया|रही|दी है)|पाठव|મોકલ)/i, tools: ["create_application", "start_application", "submit_application"] },
+  { what: "sent the application link", re: /(link|लिंक|લિંક|লিংক)[^.?!।]{0,80}(sent|shared|भेज (दी|दिया|रही|दी है)|(sms|email|ईमेल) (कर|कर दिया|कर दी)|पाठव|મોકલ|পাঠিয়েছি|পাঠানো হয়েছে)/i, tools: ["create_application", "start_application", "submit_application"] },
   { what: "sent a payment link", re: /(payment|भुगतान|पेमेंट)[^.?!।]{0,40}(link|लिंक)[^.?!।]{0,60}(sent|shared|भेज (दी|दिया|रही))/i, tools: ["send_payment_link"] },
   { what: "booked a callback", re: /(callback|call back|कॉल बैक)[^.?!।]{0,80}(is booked|has been booked|booked for|book (कर दिया|हो गया|कर दी)|schedule (कर दिया|हो गया|कर दी)|बुक (कर दिया|हो गया))/i, tools: ["schedule_callback"] },
   { what: "sent the card details", re: /(details|जानकारी|माहिती|વિગત)[^.?!।]{0,60}(sms|email|ईमेल)[^.?!।]{0,40}(sent|कर दी|कर दिया|भेज दी|पाठवली|મોકલી)/i, tools: ["send_info", "create_application"] },
@@ -148,6 +152,9 @@ export async function POST(req: NextRequest) {
         : liveApp && liveApp.status === "submitted"
           ? `\nApplication ${liveApp.id} is already submitted on this call. Do not resubmit; next is DigiLocker verification. Nothing is paid now; the joining fee is charged only if approved, on the first statement (only the secured card's deposit has a payment link).`
           : "") +
+      (COMPETITOR.test(clean)
+        ? `\n\nTHIS TURN: the customer mentioned another bank or its card. Say nothing about that bank or card, good or bad (not even what it lacks); talk only about what Aakash Bank's card offers.`
+        : "") +
       (UNDER_18.test(clean)
         ? `\n\nTHIS TURN: the customer says they are under 18. Say kindly that credit cards are for 18 and over, suggest a parent's add-on card or applying once they turn 18. Do not describe any card's features, collect details, or offer an application.`
         : "") +
@@ -182,6 +189,7 @@ export async function POST(req: NextRequest) {
     let model = "";
     const succeeded = new Set<string>(); // tools that ran without an error this turn
     const attempted = new Set<string>(); // tools called at all this turn
+    const lastResult: Record<string, string> = {}; // latest result of each tool this turn
     const runLoop = async (steps: number) => {
       for (let step = 0; step < steps; step++) {
         const { message, model: used } = await callLLM(messages);
@@ -195,6 +203,7 @@ export async function POST(req: NextRequest) {
         for (const c of calls) {
           attempted.add(c.function.name);
           const result = await runTool(c.function.name, c.function.arguments, ctx);
+          lastResult[c.function.name] = result;
           if (!/"ok":\s*false/.test(result)) succeeded.add(c.function.name);
           messages.push({ role: "tool", tool_call_id: c.id, content: result });
         }
@@ -235,6 +244,25 @@ export async function POST(req: NextRequest) {
       reply = "";
       await runLoop(2);
     }
+    // 2b2. The scheduling tool refused the time: the reply must not offer that time anyway.
+    if (reply && !ctx.ended && lastResult.schedule_callback && /"ok":\s*false/.test(lastResult.schedule_callback)) {
+      const r = JSON.parse(lastResult.schedule_callback) as { slots_to_offer?: string[]; error?: string; needs_consent?: boolean };
+      // A slot counts as offered if its clock time ("6:30 pm", "6 PM") appears in the reply.
+      const clock = (x: string) => (x.match(/(\d{1,2})(?::(\d{2}))?\s*(am|pm)/i) ?? []) as string[];
+      const offersSlot = (r.slots_to_offer ?? []).some((x) => {
+        const [, h, m, ap] = clock(x);
+        if (!h) return reply.includes(x);
+        const re = new RegExp(`\\b${h}(:${m ?? "00"})?\\s*(${ap}|${ap === "pm" || ap === "PM" ? "p\\.m|बजे|वाजता" : "a\\.m|बजे"})`, "i");
+        return re.test(reply);
+      });
+      if (!r.needs_consent && r.slots_to_offer?.length && !offersSlot) {
+        call.toolLog.push("refused_slot_check()");
+        messages.push({ role: "assistant", content: reply });
+        messages.push({ role: "system", content: `The time they asked for is not available (${r.error ?? "outside the hours"}). Say so in one sentence with the reason, and offer exactly these times: ${r.slots_to_offer.join("; ")}. Do not offer the refused time. Reply to the customer, not to this note.` });
+        reply = "";
+        await runLoop(2);
+      }
+    }
     // 2c0. A card is recommended only if the decision tree chose it on this call (lib/cardTree.ts). A
     // recommendation from the model's memory is sent back: ask the tree with what the customer said.
     const recommends = /(fit|suit|recommend|right card|best|ideal|go with|perfect for|सही रहेगा|बेस्ट|उत्तम|योग्य|યોગ્ય|सुझाव|सलाह)/i;
@@ -247,10 +275,11 @@ export async function POST(req: NextRequest) {
       const short = c.name.replace("Aakash ", "").replace(" Card", "").toLowerCase();
       return clean.toLowerCase().includes(short) || clean.toLowerCase().includes(short.split(" ")[0] + " " + (short.split(" ")[1] ?? ""));
     });
-    if (reply && !ctx.ended && named && !askedAbout && recommends.test(reply) && !attempted.has("recommend_cards")) {
+    const forSomeoneElse = /(for my|my (father|mother|dad|mom|son|daughter|wife|husband|brother|sister|parents))|(मेरे|मेरी) (पिता|पापा|माँ|मम्मी|बेटे|बेटी|पत्नी|पति|भाई|बहन|पुत्तर)|माझ्या (वडिल|आई|मुल)|મારા (પિતા|પપ્પા|મમ્મી|દીકર)|ਮੇਰੇ (ਪੁੱਤਰ|ਪਿਤਾ)|আমার (বাবা|মা|ছেলে|মেয়ে|স্বামী|স্ত্রী)/i.test(clean);
+    if (reply && !ctx.ended && named && !askedAbout && !forSomeoneElse && recommends.test(reply) && !attempted.has("recommend_cards")) {
       call.toolLog.push("tree_check()");
       messages.push({ role: "assistant", content: reply });
-      messages.push({ role: "system", content: `You recommended ${named.name} without the decision tree. Call recommend_cards now with everything the customer has said so far on this call (all the spending they named, including anything new in their last message, income, employment, credit history if they said it), then recommend from its result, including anything it says is not covered. Reply to the customer, not to this note.` });
+      messages.push({ role: "system", content: `You recommended ${named.name} without the decision tree. Call recommend_cards now with everything the customer has said so far on this call (all the spending they named, including anything new in their last message, income, employment, credit history if they said it), then recommend from its result, including anything it says is not covered. Keep everything else your reply said. Reply to the customer, not to this note.` });
       reply = "";
       await runLoop(3);
     }

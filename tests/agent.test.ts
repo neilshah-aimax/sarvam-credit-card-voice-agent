@@ -550,3 +550,12 @@ test("Bengali call fixes: callback needs a real yes; age only when said", async 
   // age 0 is ignored by the tree too (treated as unknown, not as under 18)
   assert.ok(r.recommendations.length > 0);
 });
+
+test("'Mujhe ... kal raat 11 baje call back kijiye' asks to BE called", async () => {
+  const { runTool } = await import("../lib/tools.ts");
+  const cust = { id: newIdForTest("CUS"), visitorIds: [], language: "hi-IN", stage: "engaged" as const, profile: {} as Record<string, string>, callIds: [], createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+  const call = { id: newIdForTest("CALL"), customerId: cust.id, startedAt: new Date().toISOString(), language: "hi-IN", transcript: [{ role: "user", content: "मुझे Everyday Cashback card के बारे में कल रात 11 बजे call back कीजिए।", at: "" }], toolLog: [], compliance: [] } as unknown as Call;
+  const out = JSON.parse(await runTool("note_customer_callback", JSON.stringify({ when_india: "2026-12-14T23:00", topic: "cards" }), { customer: cust as unknown as Customer, call, baseUrl: "https://x", feesDisclosed: false, events: [], ended: false }));
+  assert.equal(out.ok, false);
+  assert.match(out.error, /schedule_callback/);
+});
