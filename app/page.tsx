@@ -1,4 +1,5 @@
 import { CARDS } from "@/lib/knowledge";
+import { Logo } from "@/components/Logo";
 
 // Homepage for the FICTIONAL Aakash Bank. All products, rates and fees are
 // invented for this demo.
@@ -58,14 +59,7 @@ export default function Home() {
       <div className="demo-bar">Demo website: Aakash Bank is a fictional bank. Products, rates and fees are illustrative only.</div>
 
       <header className="site-nav">
-        <a className="logo" href="/">
-          <svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true">
-            <circle cx="16" cy="16" r="15" fill="#1f5eff" />
-            <path d="M8 22 L16 8 L24 22 Z" fill="none" stroke="#fff" strokeWidth="2.5" strokeLinejoin="round" />
-            <circle cx="16" cy="18" r="2.2" fill="#ffd166" />
-          </svg>
-          Aakash Bank
-        </a>
+        <Logo />
         <nav>
           <a href="#cards">Credit cards</a>
           <a href="#accounts">Accounts</a>

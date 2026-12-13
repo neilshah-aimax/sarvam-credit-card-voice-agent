@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { Payment } from "@/lib/store";
+import { Logo } from "@/components/Logo";
 
 export default function Pay({ params }: { params: { id: string } }) {
   const [pay, setPay] = useState<Payment | null>(null);
@@ -34,7 +35,7 @@ export default function Pay({ params }: { params: { id: string } }) {
     <div className="site">
       <div className="demo-bar">Mock payment page · no real money moves · no card or bank details are collected</div>
       <main className="wrap" style={{ maxWidth: 520 }}>
-        <a className="back" href="/">← Aakash Bank</a>
+        <Logo size={24} />
         {error && <div className="error">{error}</div>}
         {pay && (
           <div className="panel pay">

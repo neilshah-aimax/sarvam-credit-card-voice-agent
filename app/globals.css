@@ -386,3 +386,6 @@ b.good { color: #166534; } b.warn { color: #9a3412; } b.bad, p.bad { color: #991
 .translatebar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
 .translatebar select { border: 1px solid var(--line); border-radius: 8px; padding: 4px 6px; font: inherit; }
 .bubble .orig { display: block; margin-top: 4px; border-top: 1px dashed var(--line); padding-top: 4px; }
+.logo .wordmark { font-weight: 800; letter-spacing: -.01em; color: #0f2a6b; }
+.logo .wordmark span { font-weight: 500; color: var(--accent); margin-left: 4px; }
+.logo-suffix { font-size: 13px; font-weight: 700; color: #fff; background: #0f2a6b; border-radius: 6px; padding: 2px 8px; margin-left: 4px; }

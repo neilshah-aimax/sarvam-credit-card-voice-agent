@@ -8,7 +8,7 @@ A complete credit card sales setup for a demo bank, built around a real-time voi
 - A public **credit card FAQ** page (`/help`, 66 questions). Riya answers from the same data: the best matches are looked up on every turn (in memory, about 1 ms) and handed to the model, so no extra model call is needed.
 - A **live application** that Riya fills in on the call and submits after reading it back, stating the fees and getting a clear yes. Identity (PAN, Aadhaar) is never taken by voice; the customer verifies it through DigiLocker.
 - **Callbacks** at a time the customer chooses (9 AM to 8 PM India time). At that time the customer gets a message with a link that reopens the conversation with Riya, who already has the context.
-- **Riya's connected systems** (`/console`, staff only): live call monitor (compliance checks and response times, turn by turn), CRM database, call records, analytics (scores, conversion, latency), callback scheduler and messaging gateway. None of this appears on the customer pages.
+- **Riya Ops** (`/console`, staff only), the systems behind Riya: live call monitor (compliance checks and response times, turn by turn), CRM database, call records, analytics (scores, conversion, latency), callback scheduler and messaging gateway. None of this appears on the customer pages.
 
 The bank, **Aakash Bank**, and all its cards, fees, phone numbers and emails are **fictional**, created for this demo.
 

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { CONTACT } from "@/lib/greetings";
+import { Logo } from "@/components/Logo";
 
 export default function Stop({ params }: { params: { id: string } }) {
   const [done, setDone] = useState(false);
@@ -13,7 +14,7 @@ export default function Stop({ params }: { params: { id: string } }) {
   };
   return (
     <main className="wrap" style={{ maxWidth: 520 }}>
-      <a className="back" href="/">← Aakash Bank</a>
+      <Logo size={24} />
       <h1>Stop reminders</h1>
       {done ? (
         <p>Done. We won&apos;t send you any more reminders about this. You can still contact us any time on {CONTACT.phone}.</p>

@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { CARDS, FAQ } from "@/lib/knowledge";
 import { CONTACT } from "@/lib/greetings";
+import { Logo } from "@/components/Logo";
 
 const inr = (n: number) => `₹${n.toLocaleString("en-IN")}`;
 
@@ -19,7 +20,7 @@ export default function CardFacts({ params }: { params: { id: string } }) {
     <div className="site">
       <div className="demo-bar">Aakash Bank is a fictional bank. All products, fees and terms on this page are illustrative.</div>
       <header className="site-nav">
-        <a className="logo" href="/">Aakash Bank</a>
+        <Logo />
         <nav>
           <a href="/#cards">Credit cards</a>
           <a href="/help">Help and FAQs</a>

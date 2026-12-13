@@ -3,6 +3,7 @@ import { CARDS, FAQ, FAQ_CATEGORIES } from "@/lib/knowledge";
 import { CONTACT } from "@/lib/greetings";
 import { FaqSearch } from "./FaqSearch";
 import { CardTree } from "./CardTree";
+import { Logo } from "@/components/Logo";
 
 export const metadata: Metadata = { title: "Credit card help and FAQs | Aakash Bank" };
 
@@ -13,7 +14,7 @@ export default function Help() {
     <div className="site">
       <div className="demo-bar">Aakash Bank is a fictional bank. All products, fees and terms on this page are illustrative.</div>
       <header className="site-nav">
-        <a className="logo" href="/">Aakash Bank</a>
+        <Logo />
         <nav>
           <a href="/#cards">Credit cards</a>
           <a href="/help">Help and FAQs</a>

@@ -1,4 +1,5 @@
 import { storageMode } from "@/lib/store";
+import { Logo } from "@/components/Logo";
 
 export type StaffSection = "console" | "monitor" | "crm" | "calls" | "analytics" | "followups" | "decisions" | "callbacks" | "inbox" | "evals";
 
@@ -19,8 +20,8 @@ export const SYSTEMS: { id: StaffSection; href: string; label: string; what: str
 export function StaffNav({ active }: { active: StaffSection }) {
   return (
     <header className="staff-nav">
-      <a className="logo" href="/console">Aakash Bank</a>
-      <span className="pill">Riya&apos;s connected systems · staff only</span>
+      <Logo href="/console" size={26} suffix="Riya Ops" />
+      <span className="pill">The systems behind Riya · staff only</span>
       <nav>
         {SYSTEMS.map((s) => (
           <a key={s.id} className={active === s.id ? "on" : ""} href={s.href} title={s.what}>{s.label}</a>

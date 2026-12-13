@@ -44,7 +44,7 @@ export default async function Console() {
     <div className="staff">
       <StaffNav active="console" />
       <main className="staff-main">
-        <h1>Riya&apos;s connected systems</h1>
+        <h1>Riya Ops: the systems behind Riya</h1>
         <p className="muted">
           Everything Riya uses during a customer call. Customers only ever see the bank website, the call page and their own links; these pages are for
           bank staff. Storage: {storageMode === "redis" ? "Upstash Redis (persistent)" : "temporary memory"}.

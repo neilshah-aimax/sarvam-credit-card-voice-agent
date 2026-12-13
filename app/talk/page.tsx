@@ -14,6 +14,7 @@ import { toSpeech } from "@/lib/speech";
 import { ALL_FILLER_TEXT, FILLER_AFTER_MS, QUIET_RMS, STILL_THERE_MS, fillerLines, rms, type FillerKind } from "@/lib/fillers";
 import type { ToolEvent } from "@/lib/tools";
 import type { Application, ComplianceEvent } from "@/lib/store";
+import { Logo } from "@/components/Logo";
 
 const APP_FIELDS: { key: string; label: string; required: boolean }[] = [
   { key: "name", label: "Full name (as on PAN)", required: true },
@@ -696,7 +697,7 @@ export default function Talk() {
     <main className="wrap">
       <header className="top">
         <a className="back" href="/">← Aakash Bank home</a>
-        <div className="brand">Aakash Bank <span className="pill">Demo · fictional bank</span></div>
+        <div className="brand"><Logo size={26} /> <span className="pill">Demo · fictional bank</span></div>
         <h1>Find the right credit card in 2 minutes</h1>
         <p className="sub">Tell Riya how you spend. She&apos;ll suggest a card that fits, explain every fee upfront, and can apply with you right on this call.</p>
         <ul className="trust">

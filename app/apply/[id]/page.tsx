@@ -8,6 +8,7 @@ type CustomerDecision = Pick<Decision, "outcome" | "reasons" | "limit" | "offerC
 type AppView = Omit<Application, "decision"> & { decision?: CustomerDecision };
 const inr = (n?: number) => `₹${(n ?? 0).toLocaleString("en-IN")}`;
 import { CONTACT } from "@/lib/greetings";
+import { Logo } from "@/components/Logo";
 
 const FIELDS: { key: string; label: string; placeholder?: string }[] = [
   { key: "name", label: "Full name (as per PAN)" },
@@ -70,7 +71,7 @@ export default function Apply({ params }: { params: { id: string } }) {
     <div className="site">
       <div className="demo-bar">Demo application form · Aakash Bank is fictional · please don&apos;t enter real personal or financial details</div>
       <main className="wrap" style={{ maxWidth: 760 }}>
-        <a className="back" href="/">← Aakash Bank</a>
+        <Logo size={24} />
         {error && !app && <div className="error">{error}</div>}
         {app && card && (
           <>
