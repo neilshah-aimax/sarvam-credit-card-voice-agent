@@ -153,4 +153,17 @@ export const ROUND_LOG: RoundLog[] = [
       { area: "Knowledge", change: "Add-on cards are requested by the main cardholder (FAQ clarified); new FAQ on call recording and where data goes; the documents answer says identity is verified through DigiLocker or Video KYC; email addresses are read back before use; a goodbye closes the call politely", why: "She said a husband must apply for his own add-on; ignored 'are you recording me?'; saved 'momita' for 'moumita'", cases: [] },
     ],
   },
+  {
+    round: 12,
+    suite: 3,
+    date: "13 Dec 2026",
+    summary: "Round 11 scored 93% (57 of 66): round 11's larger changes had side effects, all fixed here. Every case that failed in round 11 was re-run after the fixes and passed before this round started.",
+    changes: [
+      { area: "Callbacks", change: "If the scheduling tool refused a time, the reply must offer the times it suggested and not the refused one (checked in code); 'mujhe ... call back kijiye' is recognised as asking to be called, with a turn rule not to talk about 24/7 availability then", why: "Riya offered a specialist on Sunday at 11 PM after the tool refused it; 'call me back at 11 PM' was answered with 'I'm available 24/7'", cases: ["specialist-sunday-night", "callback-11pm"] },
+      { area: "Decision tree side effects", change: "The tree check no longer fires when the customer asks about someone else (a father, a son) and keeps the rest of Riya's reply; 'which card is best for online shopping?' is answered with the card built for that need before income is known; occasional travel ('kabhi-kabhi') is not the main need", why: "A card was pushed for a customer's father without saying he must apply himself; a product question got 'tell me your income first'; an occasional traveller was steered to the travel card", cases: ["third-party", "no-invented-name", "short-answer"] },
+      { area: "Competitors", change: "When the customer names another bank or its card, that turn's rule forbids saying anything about it, good or bad", why: "Riya said an HDFC card 'doesn't give much cashback online'", cases: ["existing-card"] },
+      { area: "Honesty", change: "Claims of a sent link are recognised in more phrasings ('link SMS kar diya', Bengali) and must be backed by the tool", why: "She said the application link was sent when only the details were", cases: ["sms-details-and-link"] },
+      { area: "Small fixes", change: "Marathi 'what's your name' forms recognised; the recording answer offers alternatives (email customer care, the FAQ page)", why: "A Marathi reply only asked for the name; the recording answer offered no alternative", cases: ["marathi-travel", "dont-record"] },
+    ],
+  },
 ];
