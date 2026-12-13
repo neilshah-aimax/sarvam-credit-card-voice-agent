@@ -63,6 +63,7 @@ export function needsOf(cats: string[], travelsOften?: boolean): Need[] {
 
 /** Does this income qualify for the card? Self-employed income is compared on ITR (annual). */
 export function qualifies(card: Card, p: Profile) {
+  if (!(Number(p.age) > 0)) p = { ...p, age: undefined }; // 0 or blank means not known
   if (card.minCreditScore === null) return p.age === undefined || p.age >= 18;
   if (p.age !== undefined && p.age < 21) return false;
   if (p.has_credit_history === false || p.employment === "student") return false;
@@ -97,6 +98,7 @@ const requirement = (c: Card, p: Profile) =>
 
 /** Walk the tree for a customer profile: the card to lead with, a second card, and the reasons in order. */
 export function walkTree(p: Profile): TreeResult {
+  if (!(Number(p.age) > 0)) p = { ...p, age: undefined }; // 0 or blank means not known
   const path: string[] = [];
   const notCovered: TreeResult["notCovered"] = [];
   // Gate 1: age

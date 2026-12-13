@@ -536,3 +536,17 @@ test("'Kal raat 11 baje' is 11 PM; 'raat 2 baje' stays 2 AM; morning stays morni
   assert.equal(fixMeridiem("2026-12-14T23:00", "11 pm please"), "2026-12-14T23:00");
   assert.equal(fixMeridiem("2026-12-14T08:00", "কাল রাত আটটায় ফোন করবেন"), "2026-12-14T20:00");
 });
+
+test("Bengali call fixes: callback needs a real yes; age only when said", async () => {
+  const { saidYesToTime } = await import("../lib/tools.ts");
+  const T = (u: string) => ({ transcript: [{ role: "assistant" as const, content: "Shall I book 6 PM?", at: "" }, { role: "user" as const, content: u, at: "" }] });
+  assert.ok(!saidYesToTime(T("আচ্ছা, আপনি কি আমার কথা record করছেন? আমার data কোথায় যাবে?")));
+  assert.ok(saidYesToTime(T("হ্যাঁ, ঠিক আছে।")));
+  assert.ok(saidYesToTime(T("हाँ जी, साढ़े दस ही ठीक है, book कर दो।")));
+  assert.ok(saidYesToTime(T("Yes please.")));
+  assert.ok(!saidYesToTime(T("What time is the specialist available?")));
+  const { recommendCards } = await import("../lib/tools.ts");
+  const r = recommendCards({ monthly_income_inr: 65000, employment: "salaried", spend_categories: ["fuel", "online shopping"], age: 0 });
+  // age 0 is ignored by the tree too (treated as unknown, not as under 18)
+  assert.ok(r.recommendations.length > 0);
+});

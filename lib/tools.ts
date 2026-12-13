@@ -16,7 +16,7 @@ import { checkCallbackSlot, fixMeridiem, formatIndia, parseIndiaLocal, startSmsP
 // application or link themselves, or they say yes right after Riya asked about applying. A goodbye or a
 // thank-you is never a yes, and "send me the details" asks for details, not an application.
 const ASKS_APPLY = /(apply|application|app link|form|link|आवेदन|अप्लाई|एप्लीकेशन|फ़ॉर्म|फॉर्म|लिंक|अर्ज|अर्ज़ी|અરજી|ફોર્મ|લિંક|ਅਰਜ਼ੀ|ਫਾਰਮ|ਲਿੰਕ)/i;
-const YES = /\b(yes|yeah|yep|ok(ay)?|sure|go ahead|please do|do it|haan|haa|han ji|ha ji|ji haan|theek hai|thik hai|bhej (do|dijiye|dena)|kar do|kar dijiye|chalega|hoy|barobar|ho jaye)\b|^\s*(हाँ|हां|हा|जी हाँ|जी हां|ठीक है|हो|होय|હા|ਹਾਂ|ਹਾਂ ਜੀ|ਠੀਕ ਹੈ)|हाँ जी|हां जी|जी हाँ|ठीक है|चलेगा|बरोबर|બરાબર|ਠੀਕ ਹੈ|ਹਾਂ ਜੀ|कर दो|कर दीजिए|भेज दो|भेज दीजिए|ਕਰ ਦਿਓ|ਭੇਜ ਦਿਓ/i;
+const YES = /\b(yes|yeah|yep|ok(ay)?|sure|go ahead|please do|do it|haan|haa|han ji|ha ji|ji haan|theek hai|thik hai|bhej (do|dijiye|dena)|kar do|kar dijiye|chalega|hoy|barobar|ho jaye)\b|^\s*(हाँ|हां|हा|जी हाँ|जी हां|ठीक है|हो|होय|હા|ਹਾਂ|ਹਾਂ ਜੀ|ਠੀਕ ਹੈ)|हाँ जी|हां जी|जी हाँ|ठीक है|चलेगा|बरोबर|બરાબર|ਠੀਕ ਹੈ|ਹਾਂ ਜੀ|হ্যাঁ|ঠিক আছে|করে দিন|পাঠান|कर दो|कर दीजिए|भेज दो|भेज दीजिए|ਕਰ ਦਿਓ|ਭੇਜ ਦਿਓ/i;
 const GOODBYE = /\b(no|not now|later|bye|goodbye|thank(s| you))\b|नहीं|बाद में|अभी नहीं|धन्यवाद|शुक्रिया|नको|નહીં|ਨਹੀਂ|ਰੱਬ ਰਾਖਾ|ਮਿਹਰਬਾਨੀ|ਬਾਅਦ ਵਿੱਚ|रब राखा|मेहरबानी/i;
 const DETAILS_ONLY = /(details|detail|जानकारी|विवरण|माहिती|વિગત|ਜਾਣਕਾਰੀ)/i;
 export function customerAgreedToApply(call: Pick<Call, "transcript">) {
@@ -30,6 +30,17 @@ export function customerAgreedToApply(call: Pick<Call, "transcript">) {
   if (GOODBYE.test(said) || (DETAILS_ONLY.test(said) && !ASKS_APPLY.test(said))) return false;
   return YES.test(said) && ASKS_APPLY.test(askedBefore);
 }
+
+// A yes to a proposed time: a yes word (or "do it at 6") in their last message, and not a question.
+const QUESTION = /[?？]|\b(what|where|how|why|when|who|which|is it|are you|do you|can you)\b|क्या|कहाँ|कैसे|क्यों|কি |কী|কোথায়|কেন|কিভাবে|કેમ|ક્યાં|શું|काय|कुठे|कसे/i;
+export function saidYesToTime(call: Pick<Call, "transcript">) {
+  const said = [...call.transcript].reverse().find((t) => t.role === "user")?.content ?? "";
+  if (QUESTION.test(said)) return false;
+  return YES.test(said) || /(book|confirm|हाँ|हां|ठीक|ਹਾਂ|হ্যাঁ|হাঁ|ঠিক আছে|করুন|করে দিন|બરાબર|હા|होय|चालेल|कर दो|कीजिए|करना|यही|वही|ওটাই|সেটাই)/i.test(said);
+}
+
+// The customer stated an age ("I'm 17", "17 साल", "আমার বয়স 34", "34 years old").
+const AGE_SAID = /(\b\d{1,2}\s*(years?|yrs?)\s*old\b|\b(i'?m|i am|age|aged)\s*\d{1,2}\b|\d{1,2}\s*(साल|वर्ष|वर्षे|বছর|વર્ષ|ਸਾਲ)|(उम्र|उमर|वय|বয়স|ઉંમર|ਉਮਰ)\D{0,10}\d{1,2})/i;
 
 // Credit history, from the customer's own words.
 const HAS_HISTORY = /(cibil|credit score|experian|\bEMI\b|loan|existing card|already have a (credit )?card|ईएमआई|लोन|सिबिल|स्कोर|पहले से card|કાર્ડ છે|ਲੋਨ|ਸਿਬਿਲ)/i;
@@ -480,6 +491,8 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
     const given = Number(args.monthly_income_inr ?? NaN);
     if (Number.isFinite(prior) && Number.isFinite(given) && Math.abs(given - prior) / prior > 0.3 && !INCOME_WORDS.test(said)) args.monthly_income_inr = prior;
     if (Number.isFinite(Number(args.monthly_income_inr))) customer.profile.monthly_income_inr = String(args.monthly_income_inr);
+    // Age only if the customer said one (the model has filled in 0 when it didn't know).
+    if (args.age !== undefined && (!(Number(args.age) > 0) || !AGE_SAID.test(call.transcript.filter((t) => t.role === "user").map((t) => t.content).join(" ")))) delete args.age;
     // "No credit history" only on the customer's own words; a credit score, EMI, loan or another card means history.
     const words = call.transcript.filter((t) => t.role === "user").map((t) => t.content).join(" ");
     if (HAS_HISTORY.test(words)) args.has_credit_history = true;
@@ -550,6 +563,8 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
     }
     if (Object.keys(saved).length) customer.stage = advanceStage(customer.stage, "engaged");
     events.push({ kind: "profile", fields: saved });
+    if (saved.email)
+      return JSON.stringify({ ok: true, saved, note: `Read the email address back slowly, spelling the part before the @ letter by letter (${saved.email}), and ask them to confirm it before sending anything to it.` });
     if (args.stop_reminders === true)
       return JSON.stringify({ ok: true, saved, note: "Confirm in one sentence that they won't get sales calls or reminders, give the customer care number, and close politely. Ask nothing further and do not pitch." });
     return JSON.stringify({ ok: true, saved });
@@ -784,6 +799,8 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
       call.toolLog.push(`callback_slot_refused(${String(args.when_india)}, ${specialist ? "specialist" : "riya"})`);
       return JSON.stringify({ ok: false, booked: false, asked_for: formatIndia(when), error: check.error, needs_consent: check.needsConsent ?? false, slots_to_offer: check.alternatives?.map((a) => a.label), slots_when_india: check.alternatives?.map((a) => a.when_india) });
     }
+    if (args.customer_agreed === true && !saidYesToTime(call))
+      return JSON.stringify({ ok: false, error: "The customer's last message is not a yes to this time (it is a question or something else). Answer what they said first, then ask them to confirm the time. Nothing is booked." });
     if (args.customer_agreed !== true)
       return JSON.stringify({ ok: false, booked: false, error: `Nothing is booked yet. Ask the customer: "Shall I book the callback for ${formatIndia(when)}?" and book only after a clear yes.` });
     const topic = String(args.topic ?? customer.profile.interested_card ?? "credit cards").slice(0, 120);
