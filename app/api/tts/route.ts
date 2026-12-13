@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { MODELS, cleanForSpeech, sarvam, ttsLanguageFor } from "@/lib/sarvam";
 import { FILLERS } from "@/lib/fillers";
+import { limited } from "@/lib/ratelimit";
 
 // Fixed lines (the "one moment" fillers) are the same on every call, so the CDN keeps their audio
 // instead of paying Bulbul to say them again.
@@ -14,6 +15,8 @@ export const dynamic = "force-dynamic";
 // instead of after the whole clip. The browser plays it with a plain <audio>
 // element pointing at this URL.
 export async function GET(req: NextRequest) {
+  const blocked = await limited(req, "tts");
+  if (blocked) return blocked;
   const params = req.nextUrl.searchParams;
   if (params.get("warm")) return new Response(null, { status: 204 }); // keeps the function warm
 

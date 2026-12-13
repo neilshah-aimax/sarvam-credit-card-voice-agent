@@ -20,6 +20,7 @@ import { search } from "@/lib/retrieval";
 import { nowInIndia } from "@/lib/callbacks";
 import { identityContext } from "@/lib/identity";
 import { CONTACT } from "@/lib/greetings";
+import { limited } from "@/lib/ratelimit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -37,6 +38,8 @@ const SAFE_FALLBACK: Record<string, string> = {
 };
 
 export async function POST(req: NextRequest) {
+  const blocked = await limited(req, "chat");
+  if (blocked) return blocked;
   const t0 = Date.now();
   try {
     const body = (await req.json()) as { callId?: string; message?: string; currentLanguage?: string; mergeWithPrevious?: boolean; previousText?: string };

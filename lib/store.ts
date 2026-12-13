@@ -316,6 +316,19 @@ async function list<T>(kind: Kind, n = 200) {
 }
 
 // ---------- typed API ----------
+/** Count a request in a fixed time window; returns the count so far (for rate limits). */
+export async function hit(key: string, windowSec: number): Promise<number> {
+  const k = `rl:${key}:${Math.floor(Date.now() / 1000 / windowSec)}`;
+  if (storageMode === "redis") {
+    const n = Number(await redis(["INCR", k]));
+    if (n === 1) await redis(["EXPIRE", k, windowSec + 5]).catch(() => {});
+    return n;
+  }
+  const n = Number(mem.kv.get(k) ?? 0) + 1;
+  mem.kv.set(k, String(n));
+  return n;
+}
+
 export const db = {
   getCustomer: (id: string) => get<Customer>("cust", id),
   saveCustomer: (c: Customer) => {

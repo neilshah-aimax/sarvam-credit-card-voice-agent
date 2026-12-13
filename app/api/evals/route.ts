@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/store";
 import { callLLM } from "@/lib/llm";
+import { internalToken } from "@/lib/ratelimit";
 import { EVAL_CASES, lower, type CaseResult, type CheckResult } from "@/lib/evals";
 
 export const runtime = "nodejs";
@@ -48,11 +49,11 @@ export async function POST(req: NextRequest) {
   try {
     // An earlier call on the same device, so the scored call is from a returning customer.
     if (tc.firstCall?.length) {
-      const first = await (await fetch(`${origin}/api/call/start`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ visitorId, language: tc.language, hour: istHour }) })).json();
+      const first = await (await fetch(`${origin}/api/call/start`, { method: "POST", headers: { "Content-Type": "application/json", "x-riya-internal": internalToken() }, body: JSON.stringify({ visitorId, language: tc.language, hour: istHour }) })).json();
       for (const turn of tc.firstCall)
-        await fetch(`${origin}/api/chat`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ callId: first.callId, message: turn, currentLanguage: tc.language }) });
+        await fetch(`${origin}/api/chat`, { method: "POST", headers: { "Content-Type": "application/json", "x-riya-internal": internalToken() }, body: JSON.stringify({ callId: first.callId, message: turn, currentLanguage: tc.language }) });
     }
-    const start = await (await fetch(`${origin}/api/call/start`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ visitorId, language: tc.language, hour: istHour }) })).json();
+    const start = await (await fetch(`${origin}/api/call/start`, { method: "POST", headers: { "Content-Type": "application/json", "x-riya-internal": internalToken() }, body: JSON.stringify({ visitorId, language: tc.language, hour: istHour }) })).json();
     if (!start.callId) throw new Error(start.error ?? "Could not start the call");
     transcript.push({ role: "riya", text: start.greeting });
     // Mark the test customer so it stays out of the CRM, funnel and analytics.
@@ -63,7 +64,7 @@ export async function POST(req: NextRequest) {
     }
     for (const turn of tc.turns) {
       transcript.push({ role: "customer", text: turn });
-      const r = await fetch(`${origin}/api/chat`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ callId: start.callId, message: turn, currentLanguage: tc.language }) });
+      const r = await fetch(`${origin}/api/chat`, { method: "POST", headers: { "Content-Type": "application/json", "x-riya-internal": internalToken() }, body: JSON.stringify({ callId: start.callId, message: turn, currentLanguage: tc.language }) });
       const d = await r.json();
       transcript.push({ role: "riya", text: r.ok ? String(d.reply ?? "") : `[error: ${d.error ?? r.status}]` });
     }

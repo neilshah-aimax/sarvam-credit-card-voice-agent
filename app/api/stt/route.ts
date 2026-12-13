@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { MODELS, sarvam } from "@/lib/sarvam";
+import { limited } from "@/lib/ratelimit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -13,6 +14,8 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
+  const blocked = await limited(req, "stt");
+  if (blocked) return blocked;
   const t0 = Date.now();
   try {
     const form = await req.formData();

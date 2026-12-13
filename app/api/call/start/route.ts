@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { callbackOpeningLine, openingLine, outboundOpeningLine, type LangCode } from "@/lib/greetings";
 import { dispatchDueCallbacks } from "@/lib/callbacks";
 import { db, newId, type Call, type Customer } from "@/lib/store";
+import { limited } from "@/lib/ratelimit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -10,6 +11,8 @@ export const dynamic = "force-dynamic";
 const LANGS = new Set(["en-IN", "hi-IN", "mr-IN", "gu-IN"]);
 
 export async function POST(req: NextRequest) {
+  const blocked = await limited(req, "start");
+  if (blocked) return blocked;
   await runMigrations().catch(() => {});
   try {
     const body = (await req.json()) as { visitorId?: string; language?: string; hour?: number; interestCard?: string; callbackId?: string; answered?: boolean };
