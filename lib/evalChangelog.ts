@@ -127,4 +127,13 @@ export const ROUND_LOG: RoundLog[] = [
       { area: "Record keeping", change: "Round 7's run (90%) was saved late and filed under its own number, so every round on this page matches this log", why: "I hadn't saved round 7 before starting round 8", cases: [] },
     ],
   },
+  {
+    round: 10,
+    suite: 3,
+    date: "13 Dec 2026",
+    summary: "Round 9 was cut short and is not counted as a round: partway through, Sarvam's API began answering '402: No credits available', so 12 cases never reached the model. Every one of the 54 cases that did reach it scored 100%, including are-you-human (the round 9 fix). The remaining 12 are to be run once credits are topped up.",
+    changes: [
+      { area: "Diagnostics", change: "When a model call fails, the test runner (and only the test runner) now sees Sarvam's own reason, e.g. '402 No credits available' versus '429 rate limited'. Customers still hear the standard 'unavailable' message", why: "Round 9's errors looked like an outage until the reason was visible", cases: [] },
+    ],
+  },
 ];
