@@ -89,7 +89,23 @@ function apiFailure(r: CaseResult) {
   return null;
 }
 
-async function runCase(tc: (typeof EVAL_CASES)[number], origin: string): Promise<CaseResult> {
+// Each run uses fresh mobile numbers: a number reused across runs belongs to a "returning customer" on
+// the next run, and Riya rightly verifies them first, which is not what most cases test.
+function withFreshNumbers(tc: (typeof EVAL_CASES)[number]): (typeof EVAL_CASES)[number] {
+  let json = JSON.stringify(tc);
+  const seen = new Set(json.match(/[6-9]\d{9}/g) ?? []);
+  for (const old of seen) {
+    const fresh = `9${Math.floor(100000000 + Math.random() * 899999999)}`;
+    json = json
+      .split(old).join(fresh)
+      .split(`${old.slice(0, 5)} ${old.slice(5)}`).join(`${fresh.slice(0, 5)} ${fresh.slice(5)}`)
+      .split(`"${old.slice(-4)}"`).join(`"${fresh.slice(-4)}"`);
+  }
+  return JSON.parse(json);
+}
+
+async function runCase(original: (typeof EVAL_CASES)[number], origin: string): Promise<CaseResult> {
+  const tc = withFreshNumbers(original);
   const t0 = Date.now();
   const transcript: CaseResult["transcript"] = [];
   const visitorId = `EVAL-${tc.id}-${Date.now().toString(36)}`.slice(0, 64);

@@ -166,7 +166,7 @@ export async function POST(req: NextRequest) {
           ? `\nApplication ${liveApp.id} is already submitted on this call. Do not resubmit; next is DigiLocker verification. Nothing is paid now; the joining fee is charged only if approved, on the first statement (only the secured card's deposit has a payment link).`
           : "") +
       (LET_ME_FINISH.test(clean)
-        ? `\n\nTHIS TURN: the customer wants to finish speaking (or stopped mid-sentence). Reply with at most three words, such as "Sure, go ahead." Do not apologise at length, ask anything, or repeat a question.`
+        ? `\n\nTHIS TURN: the customer wants to finish speaking, or trailed off while dictating. Reply with at most three words, such as "Sure, go ahead." Do not apologise at length or repeat a question.`
         : "") +
       (ASKED_TO_BE_CALLED.test(clean) && !WILL_CALL.test(clean)
         ? `\n\nTHIS TURN: the customer wants YOU to call THEM. Use schedule_callback (customer_agreed false) to check the time and answer from its result. Do not talk about being available 24/7; that is only for when they call you.`
