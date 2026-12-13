@@ -5,14 +5,14 @@ import { RULES, type RuleStatus } from "@/lib/compliance";
 import type { Application, CallAnalytics, ComplianceEvent, TurnMetrics } from "@/lib/store";
 
 type Data = {
-  call: { id: string; startedAt: string; endedAt?: string; language: string; city?: string; transcript: { role: string; content: string; at?: string }[]; compliance: ComplianceEvent[]; toolLog: string[]; analytics?: CallAnalytics; callbackId?: string; identity?: { matchedBy: string; status: string; recordName?: string } };
+  call: { id: string; startedAt: string; endedAt?: string; language: string; city?: string; transcript: { role: string; content: string; at?: string }[]; compliance: ComplianceEvent[]; toolLog: string[]; analytics?: CallAnalytics; callbackId?: string; identity?: { matchedBy: string; status: string; recordName?: string }; review?: { status: string; reasons: string[] } };
   customer: { id: string; name?: string; stage: string; mobile?: string } | null;
   state: Record<string, RuleStatus>;
   metrics: TurnMetrics[];
   application: Application | null;
 };
 
-const ICON: Record<RuleStatus, string> = { pass: "✓", pending: "…", na: "–", alert: "!" };
+const ICON: Record<RuleStatus, string> = { pass: "✓", pending: "…", na: "–", alert: "!", fixed: "↺" };
 const t = (s?: string) => (s ? new Date(s).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata" }) : "");
 const ms = (v?: number) => (v === undefined ? "–" : v >= 1000 ? `${(v / 1000).toFixed(1)} s` : `${v} ms`);
 const median = (xs: number[]) => {
@@ -92,7 +92,8 @@ export function LiveMonitor({ id }: { id: string }) {
             <div className="comp-head" style={{ cursor: "default" }}>
               <span>
                 <b>Compliance monitor</b>{" "}
-                <span className={`badge ${Object.values(state).includes("alert") ? "bad" : "good"}`}>{Object.values(state).includes("alert") ? "Alert" : "All clear"}</span>
+                <span className={`badge ${Object.values(state).includes("alert") ? "bad" : Object.values(state).includes("fixed") ? "warn" : "good"}`}>{Object.values(state).includes("alert") ? "Alert" : Object.values(state).includes("fixed") ? "Fixed after the call" : "All clear"}</span>
+                {call.review?.status === "open" && <span className="badge bad">QA review open</span>}
                 {prevented > 0 && <span className="badge warn">{prevented} prevented</span>}
               </span>
             </div>
@@ -114,7 +115,7 @@ export function LiveMonitor({ id }: { id: string }) {
                 <ul className="cevents">
                   {call.compliance.map((e, i) => (
                     <li key={i} className={e.severity}>
-                      <b>{e.severity === "prevented" ? "Prevented" : e.severity === "breach" ? "Breach" : "Note"}:</b> {e.detail} <i>{e.action}</i>
+                      <b>{e.severity === "prevented" ? "Prevented" : e.severity === "breach" ? "Missed" : e.severity === "remediated" ? `Fixed (${e.title})` : "Note"}:</b> {e.detail} <i>{e.action}</i>
                     </li>
                   ))}
                 </ul>

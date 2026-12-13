@@ -23,7 +23,7 @@ export default async function Calls() {
                 {calls.map((k) => (
                   <tr key={k.id}>
                     <td className="small">{fmtDate(k.startedAt)}</td>
-                    <td><a href={`/crm/${k.customerId}`}>{name(k.customerId)}</a></td>
+                    <td><a href={`/crm/${k.customerId}`}>{name(k.customerId)}</a>{k.review?.status === "open" && <span className="badge bad">QA review</span>}</td>
                     <td>{LANG_LABEL[k.language] ?? k.language}</td>
                     <td>{k.transcript.length}</td>
                     <td><Score value={k.analytics?.sentiment} /></td>

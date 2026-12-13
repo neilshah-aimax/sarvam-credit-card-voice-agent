@@ -389,3 +389,5 @@ b.good { color: #166534; } b.warn { color: #9a3412; } b.bad, p.bad { color: #991
 .logo .wordmark { font-weight: 800; letter-spacing: -.01em; color: #0f2a6b; }
 .logo .wordmark span { font-weight: 500; color: var(--accent); margin-left: 4px; }
 .logo-suffix { font-size: 13px; font-weight: 700; color: #fff; background: #0f2a6b; border-radius: 6px; padding: 2px 8px; margin-left: 4px; }
+.rule.fixed .ri { background: #fef3c7; color: #92400e; }
+.cevents li.remediated { background: #ecfdf5; }

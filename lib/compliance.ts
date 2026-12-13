@@ -12,7 +12,7 @@
 
 import type { ComplianceEvent, Turn } from "./store.ts";
 
-export type RuleStatus = "pass" | "pending" | "na" | "alert";
+export type RuleStatus = "pass" | "pending" | "na" | "alert" | "fixed";
 
 export type Rule = {
   id: string;
@@ -65,7 +65,7 @@ const DECLINE =
 const HUMAN_REQUEST = /(human|real person|agent|executive|specialist|manager|insaan|इंसान|व्यक्ति|माणूस|માણસ|કર્મચારી)/i;
 
 const FEE_MENTION = /(fee|फीस|शुल्क|ફી|charges|annual fee|joining fee|lifetime free|interest)/i;
-const CONTACT_INFO = /(1800[\s-]?000[\s-]?1234|care@aakashbank\.example|customer care)/i;
+const CONTACT_INFO = /(1800[\s-]?000[\s-]?1234|१८००|care@aakashbank\.example|customer care|कस्टमर केयर|ग्राहक सेवा|ગ્રાહક સેવા|કસ્ટમર કેર)/i;
 
 const PAN_RE = /\b[A-Z]{5}[0-9]{4}[A-Z]\b/i;
 const AADHAAR_RE = /\b[2-9][0-9]{3}[\s-]?[0-9]{4}[\s-]?[0-9]{4}\b/;
@@ -153,6 +153,8 @@ export function complianceState(
   st.explicit_consent_card = breached.has("explicit_consent_card") ? "alert" : opts.applicationCreated ? "pass" : "pending";
   st.human_option = opts.humanRequested ? (opts.humanOffered ? "pass" : "pending") : "pass";
   st.contact_info = agent.some((a) => CONTACT_INFO.test(a)) ? "pass" : opts.ended ? "alert" : "pending";
+  // A miss the bank put right after the call (for example, contact details sent by SMS) shows as fixed.
+  for (const e of opts.events) if (e.severity === "remediated" && st[e.rule] === "alert") st[e.rule] = "fixed";
   st.calling_hours = "na";
   return st;
 }

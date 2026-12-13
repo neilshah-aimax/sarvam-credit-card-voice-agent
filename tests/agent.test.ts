@@ -21,6 +21,7 @@ import { decide, parseIncome, runDecision, acceptOffer, activateCard } from "../
 import { CARDS } from "../lib/knowledge.ts";
 import { walkTree } from "../lib/cardTree.ts";
 import { db, type Call, type Customer } from "../lib/store.ts";
+import { remediate } from "../lib/remediation.ts";
 
 test("FAQ search finds fee, lounge, score and document answers", () => {
   assert.match(search("what is the late payment fee")[0].text, /late fee/i);
@@ -316,4 +317,23 @@ test("guard: saying caste is irrelevant is fine; asking about it is not", () => 
   assert.ok(!ok.some((v) => v.rule === "no_sensitive_questions"), JSON.stringify(ok));
   const bad = checkAgentReply("Before we continue, what is your religion?", ctx);
   assert.ok(bad.some((v) => v.rule === "no_sensitive_questions"));
+});
+
+test("remediation: a missed closing gets the details sent, shows as fixed, and needs no review", async () => {
+  const now = new Date().toISOString();
+  const cust: Customer = { id: "CUS-REMED", name: "Neil", visitorIds: [], language: "hi-IN", stage: "engaged", profile: { contact_consent: "yes" }, mobile: "9876500099", callIds: ["CALL-REMED"], createdAt: now, updatedAt: now };
+  const call: Call = { id: "CALL-REMED", customerId: cust.id, startedAt: now, language: "hi-IN", transcript: [{ role: "assistant", content: "नमस्ते, मैं रिया हूँ, AI assistant." }, { role: "user", content: "ठीक है, bye" }], compliance: [], toolLog: [] };
+  await db.saveCustomer(cust);
+  const opts = { consentGiven: true, feesDisclosed: true, applicationCreated: false, ended: true, humanRequested: false, humanOffered: false };
+  const before = complianceState(call.transcript, { ...opts, events: call.compliance });
+  assert.equal(before.contact_info, "alert");
+  const done = await remediate(call, cust, before, "https://example.test");
+  assert.equal(done.length, 1);
+  const msgs = (await db.listMessages()).filter((m) => m.customerId === cust.id);
+  assert.ok(msgs.some((m) => m.channel === "sms" && m.body.includes("1800-000-1234") && m.body.includes("Ombudsman")));
+  assert.equal(complianceState(call.transcript, { ...opts, events: call.compliance }).contact_info, "fixed");
+  assert.equal(call.review, undefined);
+  // Running it again does not send a second message.
+  await remediate(call, cust, complianceState(call.transcript, { ...opts, events: call.compliance }), "https://example.test");
+  assert.equal((await db.listMessages()).filter((m) => m.customerId === cust.id).length, msgs.length);
 });

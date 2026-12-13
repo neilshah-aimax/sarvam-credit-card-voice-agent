@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { analyseCall } from "@/lib/analytics";
 import { complianceState, event } from "@/lib/compliance";
 import { advanceStage, db } from "@/lib/store";
+import { remediate } from "@/lib/remediation";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -19,18 +20,23 @@ export async function POST(req: NextRequest) {
     if (!customer) return NextResponse.json({ error: "Customer not found" }, { status: 404 });
 
     call.endedAt = new Date().toISOString();
+    const appCreated = call.toolLog.some((l) => /^(start_application|create_application|submit_application)\(/.test(l));
+    const human = call.toolLog.filter((l) => l.startsWith("human_requested("));
     const state = complianceState(call.transcript, {
       events: call.compliance,
-      consentGiven: Boolean(customer.profile.contact_consent),
-      feesDisclosed: true,
-      applicationCreated: false,
+      // Consent to save details is pending (not missed) if nothing was saved; fees are judged from what Riya said.
+      consentGiven: Boolean(customer.profile.contact_consent) || !customer.mobile,
+      feesDisclosed: false,
+      applicationCreated: appCreated,
       ended: true,
-      humanRequested: false,
-      humanOffered: false,
+      humanRequested: human.length > 0,
+      humanOffered: human.some((l) => l.includes("offered=true")),
     });
     const userSpoke = call.transcript.some((t) => t.role === "user");
     if (userSpoke && state.contact_info === "alert")
-      call.compliance.push(event("contact_info", "info", "Call ended before contact details were shared.", "Contact details are shown on screen and sent with any follow-up message."));
+      call.compliance.push(event("contact_info", "breach", "Call ended before contact and grievance details were shared.", "Fixed automatically below."));
+    // Put right whatever was missed: send the missing details, correct, apologise, pause, open a review.
+    if (userSpoke) await remediate(call, customer, state, new URL(req.url).origin).catch((e) => console.error("remediation", e));
 
     const { analytics, accountSummary } = await analyseCall(call, customer);
     call.analytics = analytics;

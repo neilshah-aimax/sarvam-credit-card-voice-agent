@@ -41,7 +41,7 @@ export type ComplianceEvent = {
   at: string;
   rule: string;
   title: string;
-  severity: "info" | "prevented" | "breach";
+  severity: "info" | "prevented" | "breach" | "remediated";
   detail: string;
   action: string;
 };
@@ -69,6 +69,8 @@ export type Call = {
   interestCard?: string;
   transcript: Turn[];
   compliance: ComplianceEvent[];
+  /** Set when a compliance miss needs a person to review the call */
+  review?: { status: "open" | "closed"; reasons: string[]; openedAt: string };
   toolLog: string[];
   analytics?: CallAnalytics;
   applicationId?: string;

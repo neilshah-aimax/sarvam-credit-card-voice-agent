@@ -6,6 +6,31 @@ export type MsgLang = "en-IN" | "hi-IN" | "mr-IN" | "gu-IN";
 type Vars = Record<string, string | number | undefined>;
 
 const T: Record<string, Record<MsgLang, string>> = {
+  // Sent automatically after a call when something required was missed on the call (see lib/remediation.ts).
+  closing_contact: {
+    "en-IN": "Aakash Bank: Thank you for speaking with Riya today. Customer care: 1800-000-1234 (Mon-Sat, 8 AM-8 PM) or care@aakashbank.example. Not resolved in 7 days? Write to our Principal Nodal Officer at nodal@aakashbank.example. After 30 days you can approach the RBI Ombudsman at cms.rbi.org.in.",
+    "hi-IN": "Aakash Bank: आज Riya से बात करने के लिए धन्यवाद। Customer care: 1800-000-1234 (सोम-शनि, सुबह 8 से रात 8) या care@aakashbank.example. 7 दिन में समाधान न हो तो Principal Nodal Officer को nodal@aakashbank.example पर लिखें। 30 दिन बाद आप RBI Ombudsman (cms.rbi.org.in) से संपर्क कर सकते हैं।",
+    "mr-IN": "Aakash Bank: आज Riya शी बोलल्याबद्दल धन्यवाद. Customer care: 1800-000-1234 (सोम-शनि, सकाळी 8 ते रात्री 8) किंवा care@aakashbank.example. 7 दिवसांत निराकरण न झाल्यास Principal Nodal Officer ला nodal@aakashbank.example वर लिहा. 30 दिवसांनंतर तुम्ही RBI Ombudsman (cms.rbi.org.in) कडे जाऊ शकता.",
+    "gu-IN": "Aakash Bank: આજે Riya સાથે વાત કરવા બદલ આભાર. Customer care: 1800-000-1234 (સોમ-શનિ, સવારે 8 થી રાત્રે 8) અથવા care@aakashbank.example. 7 દિવસમાં ઉકેલ ન આવે તો Principal Nodal Officer ને nodal@aakashbank.example પર લખો. 30 દિવસ પછી આપ RBI Ombudsman (cms.rbi.org.in) નો સંપર્ક કરી શકો છો.",
+  },
+  fees_after_call: {
+    "en-IN": "Aakash Bank: We're sorry, we should have shared the key fees before starting your {card} application. Fees and key terms: {link} Nothing is charged unless your card is approved, and you can cancel the application any time on 1800-000-1234.",
+    "hi-IN": "Aakash Bank: माफ़ कीजिए, आपकी {card} application शुरू करने से पहले हमें मुख्य fees बतानी चाहिए थीं। Fees और मुख्य शर्तें: {link} Card approve होने तक कोई charge नहीं लगता, और आप 1800-000-1234 पर कभी भी application रद्द कर सकते हैं।",
+    "mr-IN": "Aakash Bank: माफ करा, तुमची {card} application सुरू करण्यापूर्वी आम्ही मुख्य fees सांगायला हव्या होत्या. Fees आणि मुख्य अटी: {link} Card approve होईपर्यंत कोणताही charge लागत नाही, आणि तुम्ही 1800-000-1234 वर कधीही application रद्द करू शकता.",
+    "gu-IN": "Aakash Bank: માફ કરશો, આપની {card} application શરૂ કરતાં પહેલાં અમારે મુખ્ય fees જણાવવી જોઈતી હતી. Fees અને મુખ્ય શરતો: {link} Card approve ન થાય ત્યાં સુધી કોઈ charge લાગતો નથી, અને આપ 1800-000-1234 પર ગમે ત્યારે application રદ કરી શકો છો.",
+  },
+  correction_claim: {
+    "en-IN": "Aakash Bank: A correction to your call today: card approval and credit limits are never guaranteed. They depend on the bank's checks. We're sorry for any confusion. Questions: 1800-000-1234.",
+    "hi-IN": "Aakash Bank: आज की call के बारे में एक सुधार: card approval और credit limit की कोई guarantee नहीं होती, ये bank की checks पर निर्भर करते हैं। किसी भी confusion के लिए हमें खेद है। सवाल: 1800-000-1234.",
+    "mr-IN": "Aakash Bank: आजच्या call बद्दल एक दुरुस्ती: card approval आणि credit limit ची कोणतीही guarantee नसते, ते bank च्या checks वर अवलंबून असतात. गोंधळाबद्दल आम्ही दिलगीर आहोत. प्रश्न: 1800-000-1234.",
+    "gu-IN": "Aakash Bank: આજના call અંગે એક સુધારો: card approval અને credit limit ની કોઈ guarantee નથી, તે bank ની checks પર આધાર રાખે છે. કોઈ ગેરસમજ માટે અમે દિલગીર છીએ. પ્રશ્નો: 1800-000-1234.",
+  },
+  apology_review: {
+    "en-IN": "Aakash Bank: We're sorry if part of today's call fell short of our standards. A supervisor is reviewing it and will contact you if anything needs to be put right. To talk to someone now, call 1800-000-1234.",
+    "hi-IN": "Aakash Bank: अगर आज की call का कोई हिस्सा हमारे मानकों पर खरा नहीं उतरा, तो हमें खेद है। एक supervisor इसे देख रहे हैं और कुछ ठीक करना हो तो आपसे संपर्क करेंगे। अभी बात करने के लिए 1800-000-1234 पर call करें।",
+    "mr-IN": "Aakash Bank: आजच्या call चा काही भाग आमच्या मानकांनुसार नसेल तर आम्ही दिलगीर आहोत. एक supervisor त्याचा आढावा घेत आहेत आणि काही दुरुस्त करायचे असल्यास तुमच्याशी संपर्क साधतील. आत्ता बोलण्यासाठी 1800-000-1234 वर call करा.",
+    "gu-IN": "Aakash Bank: જો આજના call નો કોઈ ભાગ અમારા ધોરણો મુજબ ન હોય તો અમે દિલગીર છીએ. એક supervisor તેની સમીક્ષા કરી રહ્યા છે અને કંઈ સુધારવાનું હોય તો આપનો સંપર્ક કરશે. હમણાં વાત કરવા 1800-000-1234 પર call કરો.",
+  },
   application_link: {
     "en-IN": "Aakash Bank: Dear {name}, your {card} application is pre-filled from our call. Complete it securely here: {link} . PAN/Aadhaar are verified only on this secure page.",
     "hi-IN": "Aakash Bank: प्रिय {name}, आपका {card} आवेदन हमारी call की जानकारी से पहले से भरा है। इसे यहाँ सुरक्षित रूप से पूरा करें: {link} . PAN/Aadhaar की जाँच केवल इसी सुरक्षित पेज पर होती है।",
