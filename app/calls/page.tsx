@@ -4,7 +4,10 @@ import { StaffNav, Score, fmtDate, LANG_LABEL } from "@/components/StaffNav";
 export const dynamic = "force-dynamic";
 
 export default async function Calls() {
-  const [calls, customers] = await Promise.all([db.listCalls(), db.listCustomers()]);
+  const [allCalls, customers] = await Promise.all([db.listCalls(), db.listCustomers()]);
+  // Calls made by the test suite stay on the Test suite page.
+  const testIds = new Set(customers.filter((c) => c.flags?.includes("test")).map((c) => c.id));
+  const calls = allCalls.filter((c) => !testIds.has(c.customerId));
   const name = (id: string) => customers.find((c) => c.id === id)?.name ?? "Unknown caller";
   return (
     <div className="staff">

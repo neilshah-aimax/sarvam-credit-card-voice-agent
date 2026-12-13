@@ -17,7 +17,8 @@ const ms = (v?: number) => (v === undefined ? "–" : v >= 1000 ? `${(v / 1000).
 const avg = (xs: number[]) => (xs.length ? Math.round(xs.reduce((a, b) => a + b, 0) / xs.length) : undefined);
 
 export default async function Analytics({ searchParams }: { searchParams: Record<string, string | undefined> }) {
-  const [allCalls, everyone, apps, pays, cbs] = await Promise.all([db.listCalls(), db.listCustomers(), db.listApplications(), db.listPayments(), db.listCallbacks()]);
+  const [allCalls, allCustomers, apps, pays, cbs] = await Promise.all([db.listCalls(), db.listCustomers(), db.listApplications(), db.listPayments(), db.listCallbacks()]);
+  const everyone = allCustomers.filter((c) => !c.flags?.includes("test"));
   const f = readFilter(searchParams);
   const customers = applyFilter(everyone, f, { apps, cbs });
   const ids = new Set(customers.map((c) => c.id));

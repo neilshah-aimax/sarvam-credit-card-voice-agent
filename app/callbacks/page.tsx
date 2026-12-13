@@ -11,7 +11,9 @@ const LABEL = { scheduled: "Scheduled", reminder_sent: "Reminder sent", complete
 export default async function Callbacks({ searchParams }: { searchParams: { msg?: string } }) {
   const h = headers();
   await dispatchDueCallbacks(`${h.get("x-forwarded-proto") ?? "https"}://${h.get("host")}`).catch(() => []);
-  const [cbs, customers] = await Promise.all([db.listCallbacks(), db.listCustomers()]);
+  const [allCbs, customers] = await Promise.all([db.listCallbacks(), db.listCustomers()]);
+  const testIds = new Set(customers.filter((c) => c.flags?.includes("test")).map((c) => c.id));
+  const cbs = allCbs.filter((b) => !testIds.has(b.customerId));
   const cust = (id: string) => customers.find((c) => c.id === id);
   const sorted = [...cbs].sort((a, b) => Date.parse(a.dueAt) - Date.parse(b.dueAt));
   return (

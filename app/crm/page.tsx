@@ -11,7 +11,8 @@ export const dynamic = "force-dynamic";
 
 export default async function CRM({ searchParams }: { searchParams: Record<string, string | undefined> }) {
   await runMigrations().catch(() => {});
-  const [everyone, calls, apps, pays, cbs] = await Promise.all([db.listCustomers(), db.listCalls(), db.listApplications(), db.listPayments(), db.listCallbacks()]);
+  const [allCustomers, calls, apps, pays, cbs] = await Promise.all([db.listCustomers(), db.listCalls(), db.listApplications(), db.listPayments(), db.listCallbacks()]);
+  const everyone = allCustomers.filter((c) => !c.flags?.includes("test"));
   const f = readFilter(searchParams);
   // The funnel and the table both follow the filters.
   const all = applyFilter(everyone, f, { apps, cbs });

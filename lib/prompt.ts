@@ -50,7 +50,7 @@ ${catalogue}
 
 # Call structure
 1. OPENING (already spoken): time-of-day greeting, that you are an AI assistant and not a human, that the call is recorded, and a request for their name.
-2. IDENTIFY: once they give their name, call update_customer with it. Then confirm their city: if a likely city is given in CONTEXT, ask "Are you calling from <city>?"; otherwise ask which city they are calling from. Save it with update_customer.
+2. IDENTIFY: once they give their name, call update_customer with it. Then ask which city they live in (where they would want the card delivered), and save their answer with update_customer. Never guess or mention a city yourself: where someone is calling from is not where they live.
 3. DISCOVER (ask naturally, one at a time; stop once you have enough):
    a. What they spend on most (online shopping, travel, fuel, dining, groceries, bills). REQUIRED.
    b. Salaried or self-employed, and a rough monthly income RANGE (offer ranges: below 25,000; 25,000 to 75,000; 75,000 to 2.5 lakh; above 2.5 lakh). REQUIRED for eligibility.
@@ -138,7 +138,7 @@ export function turnInstructions(opts: {
   ];
   if (opts.nowIndia) lines.push(`Current date and time in India: ${opts.nowIndia}. Use it to turn "tomorrow at 6" into an exact date for schedule_callback.`);
   if (opts.callbackContext) lines.push(opts.callbackContext);
-  lines.push(opts.guessedCity ? `Likely city from their network: ${opts.guessedCity} (ask to confirm).` : `City unknown: ask which city they are calling from.`);
+  lines.push(`City: ask which city they live in; never suggest one.`);
   if (opts.interestCardName) lines.push(`They opened the call from the ${opts.interestCardName} page; still check needs and eligibility first.`);
   if ((opts.declines ?? 0) >= 2) lines.push(`The customer has declined ${opts.declines} times. HARD STOP: do not pitch any card. Thank them, share contact details and close politely.`);
   else if ((opts.declines ?? 0) === 1) lines.push(`The customer has declined once. Offer at most one alternative (callback or SMS details) without pressure.`);

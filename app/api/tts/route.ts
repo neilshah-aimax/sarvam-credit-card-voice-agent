@@ -1,5 +1,10 @@
 import { NextRequest } from "next/server";
 import { MODELS, cleanForSpeech, sarvam, ttsLanguageFor } from "@/lib/sarvam";
+import { FILLERS } from "@/lib/fillers";
+
+// Fixed lines (the "one moment" fillers) are the same on every call, so the CDN keeps their audio
+// instead of paying Bulbul to say them again.
+const FIXED = new Set(Object.values(FILLERS).flatMap((l) => Object.values(l).flat()));
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -28,7 +33,7 @@ export async function GET(req: NextRequest) {
       output_audio_codec: "mp3" as never,
     });
     return new Response(res.stream(), {
-      headers: { "Content-Type": "audio/mpeg", "Cache-Control": "no-store" },
+      headers: { "Content-Type": "audio/mpeg", "Cache-Control": FIXED.has(params.get("text") ?? "") ? "public, max-age=86400, s-maxage=31536000, immutable" : "no-store" },
     });
   } catch (err) {
     console.error("TTS error", err);

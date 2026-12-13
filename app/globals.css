@@ -374,3 +374,12 @@ button.link.small { font-size: 13px; }
 .steps3 li { font-size: 13px; padding: 5px 12px; border-radius: 99px; background: #eef0f3; color: var(--muted); font-weight: 600; }
 .steps3 li.on { background: var(--accent-soft); color: var(--accent); }
 .center { text-align: center; }
+
+/* Test suite */
+b.good { color: #166534; } b.warn { color: #9a3412; } b.bad, p.bad { color: #991b1b; }
+.kpis b.small { font-size: 15px; }
+.evaldetail { display: grid; grid-template-columns: 1fr 1.4fr; gap: 20px; padding: 8px 4px; }
+.evaldetail h4 { margin: 0 0 6px; }
+.checks { list-style: none; padding: 0; margin: 0 0 8px; display: grid; gap: 4px; font-size: 13px; }
+.checks .pass { color: #166534; } .checks .fail { color: #991b1b; }
+@media (max-width: 900px) { .evaldetail { grid-template-columns: 1fr; } }

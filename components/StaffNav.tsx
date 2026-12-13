@@ -1,6 +1,6 @@
 import { storageMode } from "@/lib/store";
 
-export type StaffSection = "console" | "monitor" | "crm" | "calls" | "analytics" | "followups" | "decisions" | "callbacks" | "inbox";
+export type StaffSection = "console" | "monitor" | "crm" | "calls" | "analytics" | "followups" | "decisions" | "callbacks" | "inbox" | "evals";
 
 // Each staff page is one of the systems Riya is connected to on a call.
 export const SYSTEMS: { id: StaffSection; href: string; label: string; what: string }[] = [
@@ -13,6 +13,7 @@ export const SYSTEMS: { id: StaffSection; href: string; label: string; what: str
   { id: "decisions", href: "/decisions", label: "Credit decisions", what: "Simulated bureau check, rules, limits, credit officer queue, card issuance and activation" },
   { id: "callbacks", href: "/callbacks", label: "Callback scheduler", what: "Callbacks Riya booked, and their reminders" },
   { id: "inbox", href: "/inbox", label: "Messaging gateway", what: "SMS and email Riya sent: application, payment and callback links" },
+  { id: "evals", href: "/evals", label: "Test suite", what: "Scored scripted conversations replayed against the live agent" },
 ];
 
 export function StaffNav({ active }: { active: StaffSection }) {
