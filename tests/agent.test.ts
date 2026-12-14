@@ -567,3 +567,17 @@ test("Let-me-finish detection: asks or trails off, not ordinary sentences", asyn
   for (const t of ["Please don't cut me off, let me.", "Yes, please don't cut me off, let me complete. So my address is.", "Wait, wait.", "रुको, मेरा पता है", "and"]) assert.ok(re.test(t), t);
   for (const t of ["मेरी salary 15 हज़ार महीना है।", "My name is Neil.", "What is the annual fee?", "Online shopping.", "I travel a lot for work."]) assert.ok(!re.test(t), t);
 });
+
+test("Under 18 is caught by age or birth year; adults are not", async () => {
+  const { minorSaid, ageFromBirthYear } = await import("../lib/text.ts");
+  const now = new Date("2026-12-15T00:00:00+05:30");
+  assert.equal(minorSaid("my birthday is, uh, in December 2010", now), true);
+  assert.equal(minorSaid("I was born in 2009", now), true);
+  assert.equal(minorSaid("main 16 saal ka hoon", now), true);
+  assert.equal(minorSaid("I'm in class 11", now), true);
+  assert.equal(minorSaid("मेरा जन्म 2012 में हुआ", now), true);
+  assert.equal(minorSaid("born in 1995, salary 60,000", now), false);
+  assert.equal(minorSaid("I am 24 and work in Pune", now), false);
+  assert.equal(minorSaid("I spend 2010 rupees on fuel", now), false);
+  assert.equal(ageFromBirthYear("date of birth 2000", now), 26);
+});

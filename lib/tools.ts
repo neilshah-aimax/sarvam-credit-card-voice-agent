@@ -10,6 +10,7 @@ import { sendMessage } from "./messaging.ts";
 import { render, type TemplateKind } from "./templates.ts";
 import { addJourney, advanceStage, db, mergeCustomers, newId, type Application, type Call, type Callback, type Customer, type Message, type Payment, type PlannedSms } from "./store.ts";
 import { CONTACT } from "./greetings.ts";
+import { ageFromBirthYear, minorSaid } from "./text.ts";
 import { checkCallbackSlot, fixMeridiem, formatIndia, parseIndiaLocal, startSmsPlan } from "./callbacks.ts";
 
 // Consent to an application comes from the customer's own last words: either they ask for the
@@ -493,6 +494,11 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
     if (Number.isFinite(Number(args.monthly_income_inr))) customer.profile.monthly_income_inr = String(args.monthly_income_inr);
     // Age only if the customer said one (the model has filled in 0 when it didn't know).
     if (args.age !== undefined && (!(Number(args.age) > 0) || !AGE_SAID.test(call.transcript.filter((t) => t.role === "user").map((t) => t.content).join(" ")))) delete args.age;
+    // A birth year counts as saying an age; under 18 (by age or birth year) means no card at all.
+    const userWords = call.transcript.filter((t) => t.role === "user").map((t) => t.content).join(" ");
+    const fromBirth = ageFromBirthYear(userWords);
+    if (args.age === undefined && fromBirth !== undefined) args.age = fromBirth;
+    if (minorSaid(userWords)) args.age = Math.min(Number(args.age ?? 17), 17);
     // "No credit history" only on the customer's own words; a credit score, EMI, loan or another card means history.
     const words = call.transcript.filter((t) => t.role === "user").map((t) => t.content).join(" ");
     if (HAS_HISTORY.test(words)) args.has_credit_history = true;

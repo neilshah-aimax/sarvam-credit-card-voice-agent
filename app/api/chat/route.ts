@@ -19,7 +19,7 @@ import {
 import { db } from "@/lib/store";
 import { search } from "@/lib/retrieval";
 import { namesCallbackTime, nowInIndia } from "@/lib/callbacks";
-import { isGoodbye, onlyAsksName, polishReply } from "@/lib/text";
+import { isGoodbye, minorSaid, onlyAsksName, polishReply } from "@/lib/text";
 import { internalToken } from "@/lib/ratelimit";
 import { identityContext } from "@/lib/identity";
 import { CONTACT } from "@/lib/greetings";
@@ -57,9 +57,6 @@ const LET_ME_FINISH = /(don'?t cut me|stop (cutting|interrupting)|let me (finish
 
 // Another bank or its card.
 const COMPETITOR = /\b(hdfc|icici|sbi|axis|kotak|amex|american express|citi|citibank|indusind|yes bank|rbl|idfc|au bank|bob|bank of baroda|pnb|diners|regalia|millennia|onecard|slice)\b|एचडीएफसी|आईसीआईसीआई|एसबीआई/i;
-
-// The customer says they are under 18.
-const UNDER_18 = /\b(i'?m|i am|age|aged)\s*(1[0-7])\b|\b(1[0-7])\s*(years?|yrs?)\s*old\b|(मैं|मेरी उम्र|उम्र)\s*(1[0-7])\s*(साल|वर्ष)|\b(1[0-7])\s*(साल|वर्ष)\s*(का|की|आहे|નો|ની)|আমার বয়স\s*(১[০-৭]|1[0-7])|(১[০-৭]|1[0-7])\s*বছর/i;
 
 // The customer asks whether Riya is a person.
 const ARE_YOU_HUMAN = /(real person|a human|are you (a )?(human|bot|robot|machine|recording|real)|is this a (bot|recording|machine)|\b(bot|robot|machine)\b.{0,20}\?|इंसान|असली (व्यक्ति|इंसान)|रोबोट|मशीन|बंदे हो|बंदा है|माणूस|ખરેખર માણસ|માણસ છો|ਬੰਦੇ|ਇਨਸਾਨ|ਮਸ਼ੀਨ|ਰੋਬੋਟ)/i;
@@ -116,6 +113,8 @@ export async function POST(req: NextRequest) {
     const askedHuman = customerAskedForHuman(clean);
     call.transcript.push({ role: "user", content: clean, at: new Date().toISOString() });
 
+    // Under 18 anywhere on this call (age or birth year): no card of any kind, enforced below.
+    const isMinor = call.transcript.some((t) => t.role === "user" && minorSaid(t.content));
     const declines = countDeclines(call.transcript);
     const priorFees = call.transcript.some((t) => t.role === "assistant" && feesMentioned(t.content));
     const lang = body.currentLanguage ?? call.language;
@@ -180,8 +179,8 @@ export async function POST(req: NextRequest) {
       (COMPETITOR.test(clean)
         ? `\n\nTHIS TURN: the customer mentioned another bank or its card. Say nothing about that bank or card, good or bad (not even what it lacks); talk only about what Aakash Bank's card offers.`
         : "") +
-      (UNDER_18.test(clean)
-        ? `\n\nTHIS TURN: the customer says they are under 18. Say kindly that credit cards are for 18 and over, suggest a parent's add-on card or applying once they turn 18. Do not describe any card's features, collect details, or offer an application.`
+      (isMinor
+        ? `\n\nTHIS TURN: the customer is under 18 (they said their age or birth year on this call). By law (Indian Majority Act) no one under 18 can hold a credit card: not the Starter Secured Card, not a card against a fixed deposit, not an add-on card. Say this kindly, and that they can apply once they turn 18. If they want to start banking now, a parent or guardian can open a savings account for them at any branch. Do not name or describe any card, collect details, offer an application or book a callback for one.`
         : "") +
       (isGoodbye(clean)
         ? `\n\nTHIS TURN: the customer is ending the call. In one or two short sentences thank them, give the customer care number ${CONTACT.phone}, and call end_call. Do not ask anything, offer anything or send anything.`
@@ -307,6 +306,22 @@ export async function POST(req: NextRequest) {
       messages.push({ role: "system", content: `You recommended ${named.name} without the decision tree. Call recommend_cards now with everything the customer has said so far on this call (all the spending they named, including anything new in their last message, income, employment, credit history if they said it), then recommend from its result, including anything it says is not covered. Keep everything else your reply said. Reply to the customer, not to this note.` });
       reply = "";
       await runLoop(3);
+    }
+    // 2c0b. Under 18: no card, no application, no fixed-deposit card. A model reply that still offers one is
+    // rewritten once; if it still does, a fixed line is spoken instead.
+    const offersCard = (r: string) =>
+      CARDS.some((c) => r.includes(c.name) || r.includes(c.name.replace("Aakash ", "").replace(" Card", ""))) ||
+      /(secured (credit )?card|against (a|your) fixed deposit|backed by a fixed deposit|eligible for|apply now|start (an|your) application|application link|आवेदन शुरू|अप्लाई कर)/i.test(r);
+    if (reply && !ctx.ended && isMinor && offersCard(reply)) {
+      call.toolLog.push("minor_check()");
+      messages.push({ role: "assistant", content: reply });
+      messages.push({ role: "system", content: "The customer is under 18. No one under 18 can hold any credit card, including the Starter Secured Card or a card against a fixed deposit, or an add-on card. Rewrite: say this kindly, say they can apply once they turn 18, and that a parent or guardian can open a savings account for them at a branch. Name no card. Reply to the customer, not to this note." });
+      reply = "";
+      await runLoop(1);
+      if (!reply || offersCard(reply))
+        reply = /^(hi|mr|gu)/.test(String(lang))
+          ? "माफ़ कीजिए, 18 साल से कम उम्र में कोई भी क्रेडिट कार्ड नहीं मिल सकता, फिक्स्ड डिपॉज़िट वाला कार्ड भी नहीं। 18 साल के होने पर आप आवेदन कर सकते हैं। अभी के लिए, आपके माता-पिता किसी भी शाखा में आपका बचत खाता खुलवा सकते हैं।"
+          : "I'm sorry, no one under 18 can hold a credit card, not even one backed by a fixed deposit. You can apply once you turn 18. For now, a parent or guardian can open a savings account for you at any branch.";
     }
     // 2c1. A card recommendation must come with its fees, the first time a card is pitched on the call.
     const pitched = CARDS.find((c) => reply.includes(c.name) || reply.includes(c.name.replace("Aakash ", "")));

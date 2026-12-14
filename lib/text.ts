@@ -90,3 +90,35 @@ export function isGoodbye(text: string) {
   return t.length <= 90 && !/[?？]/.test(t) && GOODBYE_WORDS.test(t) && !/(apply|link|send|भेज|card के लिए|but|लेकिन|পাঠান|আবেদন)/i.test(t);
 }
 
+
+
+// ---------- Age: under 18 ----------
+// Credit cards (secured ones included) are legal contracts, so only people aged 18 and over can hold one
+// (Indian Majority Act, 1875). These spot a customer who says they are under 18, by age or by birth year.
+export const UNDER_18 = /\b(i'?m|i am|age|aged)\s*(1[0-7])\b|\b(1[0-7])\s*(years?|yrs?)\s*old\b|(मैं|मेरी उम्र|उम्र)\s*(1[0-7])\s*(साल|वर्ष)|\b(1[0-7])\s*(साल|वर्ष|saal|sal|varsh)\s*(का|की|आहे|નો|ની|ka|ki|ke|hai|hoon|hu)?\b|আমার বয়স\s*(১[০-৭]|1[0-7])|(১[০-৭]|1[0-7])\s*বছর|\b(sixteen|seventeen|fifteen|fourteen|thirteen)\b|\bminor\b|नाबालिग|सोलह|सत्रह|पंद्रह|\b(solah|satrah|pandrah)\b|(10th|11th|12th|tenth|eleventh|twelfth)\s*(class|std|standard|grade)|class\s*(10|11|12)\b|(दसवीं|ग्यारहवीं|बारहवीं)/i;
+
+const BIRTH = /(born|birthday|birth ?day|date of birth|\bdob\b|janm|janam|paida|जन्म|पैदा|जन्मलो|जन्मले|জন্ম|જન્મ|ਜਨਮ)/i;
+
+/** The age a customer's birth year implies (at most; a birthday later this year makes them a year younger). */
+export function ageFromBirthYear(text: string, now = new Date()): number | undefined {
+  if (!BIRTH.test(text)) return undefined;
+  const years = [...text.matchAll(/\b(19[3-9]\d|20[0-2]\d)\b/g)].map((m) => Number(m[1]));
+  if (!years.length) return undefined;
+  const y = years[years.length - 1];
+  const age = now.getFullYear() - y;
+  return age >= 0 && age < 100 ? age : undefined;
+}
+
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+/** True when what the customer said shows they are under 18, by stated age or by birth year (and month). */
+export function minorSaid(text: string, now = new Date()): boolean {
+  if (UNDER_18.test(text)) return true;
+  const age = ageFromBirthYear(text, now);
+  if (age === undefined) return false;
+  if (age < 18) return true;
+  if (age > 18) return false;
+  // Born 18 years ago: still 17 if the birthday month is later this year.
+  const m = MONTHS.findIndex((x) => new RegExp(`\\b${x}`, "i").test(text));
+  return m > now.getMonth();
+}
